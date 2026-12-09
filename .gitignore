@@ -1,0 +1,7 @@
+audit_venv/
+__pycache__/
+*.pyc
+.env
+data/uploads/*
+.vscode/
+.idea/

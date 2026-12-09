@@ -1,0 +1,80 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>AI Auditor</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
+</head>
+<body>
+<header class="header">
+    <div class="logo">
+        <img src="{{ url_for('static', filename='img/logo-mec.svg') }}" alt="Московский экспортный центр">
+    </div>
+    <div class="title">AI Auditor документации</div>
+</header>
+
+<main class="container">
+    <section class="intro">
+        <h1>Проверка отчётности по договору</h1>
+        <p>Загрузите комплект документов по одному договору. Система сверит отчёт с договором и покажет замечания со ссылками на страницы.</p>
+    </section>
+
+    {% with messages = get_flashed_messages() %}
+        {% for message in messages %}
+            <div class="alert">{{ message }}</div>
+        {% endfor %}
+    {% endwith %}
+
+    <form class="card" action="{{ url_for('webstart.upload_page') }}" method="post" enctype="multipart/form-data">
+        <label class="field">
+            <span class="field-label">Название проверки <span class="muted">(необязательно)</span></span>
+            <input type="text" name="title" placeholder="Например: Договор К25-174, ноябрь">
+        </label>
+
+        <div class="files">
+            <label class="file-row">
+                <span class="field-label">Договор с ТЗ и калькуляцией <span class="req">*</span></span>
+                <input type="file" name="contract" accept=".pdf,.docx" required>
+            </label>
+            <label class="file-row">
+                <span class="field-label">Акт сдачи-приёмки или УПД</span>
+                <input type="file" name="act" accept=".pdf,.docx" multiple>
+            </label>
+            <label class="file-row">
+                <span class="field-label">Счёт или счёт-фактура</span>
+                <input type="file" name="invoice" accept=".pdf,.docx" multiple>
+            </label>
+            <label class="file-row">
+                <span class="field-label">Содержательный отчёт</span>
+                <input type="file" name="content_report" accept=".pdf,.docx" multiple>
+            </label>
+            <label class="file-row">
+                <span class="field-label">Финансовый отчёт</span>
+                <input type="file" name="fin_report" accept=".pdf,.docx" multiple>
+            </label>
+        </div>
+
+        <p class="hint">Форматы: PDF и DOCX, до 200 МБ на всю загрузку. Обязательны договор и хотя бы один отчёт. Сканы без текста тоже подходят: их распознает OCR.</p>
+
+        <button type="submit" class="btn">Загрузить документы</button>
+    </form>
+
+    <section class="card">
+        <h2>Прошлые проверки</h2>
+        {% if checks %}
+            <ul class="checks">
+                {% for check in checks %}
+                    <li>
+                        <a href="{{ url_for('webstart.check_page', check_id=check .check_id) }}">{{ check .title or check.check_id }}</a>
+                        <span class="muted">{{ check.created_at }}  файлов: {{ check .files|length }}</span>
+                    </li>
+                {% endfor %}
+            </ul>
+        {% else %}
+            <p class="muted">Пока нет ни одной проверки.</p>
+        {% endif %}
+    </section>
+</main>
+</body>
+</html>

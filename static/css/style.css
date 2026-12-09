@@ -1,0 +1,161 @@
+/* Оформление в духе moscow-export.com: тёмный фиолетовый фон, фиолетовые акценты, шрифт Golos Text */
+
+@font-face {
+    font-family: "Golos Text";
+    src: url("../fonts/golos-text-cyrillic.woff2") format("woff2");
+    font-weight: 400 900;
+    unicode-range: U+0301, U+0400-045F, U+0490-0491, U+04B0-04B1, U+2116;
+}
+@font-face {
+    font-family: "Golos Text";
+    src: url("../fonts/golos-text-latin.woff2") format("woff2");
+    font-weight: 400 900;
+    unicode-range: U+0000-00FF, U+2000-206F, U+20AC, U+2122;
+}
+
+:root {
+    --bg: hsl(258 39% 18%);          /* основной фон */
+    --bg-dark: hsl(259 42% 12%);     /* шапка, поля ввода */
+    --violet: hsl(266 91% 66%);      /* кнопки, акценты */
+    --violet-light: hsl(260 80% 80%);/* ссылки */
+    --white: hsl(0 0% 95%);
+    --gray: hsl(0 0% 65%);
+    --red: hsl(0 100% 60%);
+    --card: hsl(258 35% 23%);
+    --border: hsl(258 30% 32%);
+    --radius: 1rem;
+    --radius-sm: .5rem;
+}
+
+* { box-sizing: border-box; }
+
+body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--white);
+    font-family: "Golos Text", system-ui, sans-serif;
+    font-size: 1rem;
+    line-height: 1.5;
+}
+
+a { color: var(--violet-light); }
+a:hover { color: var(--white); }
+
+/* Шапка */
+.header {
+    display: flex;
+    align-items: center;
+    gap: 1.5rem;
+    padding: 1rem 2rem;
+    background: var(--bg-dark);
+    border-bottom: 1px solid var(--border);
+}
+.logo img { height: 40px; display: block; }
+.title {
+    font-size: 1.125rem;
+    font-weight: 600;
+    padding-left: 1.5rem;
+    border-left: 1px solid var(--border);
+}
+
+/* Контент */
+.container {
+    max-width: 860px;
+    margin: 0 auto;
+    padding: 2.5rem 1.25rem 4rem;
+}
+.intro h1 {
+    margin: 0 0 .5rem;
+    font-size: clamp(1.75rem, 1.2rem + 2vw, 2.5rem);
+    font-weight: 700;
+    line-height: 1.15;
+}
+.intro p { margin: 0 0 2rem; color: var(--gray); max-width: 640px; }
+
+.card {
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding: 1.75rem;
+    margin-bottom: 1.5rem;
+}
+.card h2 { margin: 0 0 1rem; font-size: 1.25rem; }
+
+/* Поля формы */
+.field, .file-row {
+    display: flex;
+    flex-direction: column;
+    gap: .4rem;
+}
+.field { margin-bottom: 1.25rem; }
+.files { display: grid; gap: 1rem; }
+.field-label { font-weight: 500; }
+.req { color: var(--violet); }
+.muted { color: var(--gray); font-weight: 400; font-size: .9rem; }
+
+input[type="text"], input[type="file"] {
+    width: 100%;
+    padding: .7rem .9rem;
+    background: var(--bg-dark);
+    color: var(--white);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    font: inherit;
+}
+input[type="text"]::placeholder { color: var(--gray); }
+input:focus { outline: 2px solid var(--violet); outline-offset: 1px; }
+
+input[type="file"]::file-selector-button {
+    margin-right: .9rem;
+    padding: .4rem 1rem;
+    background: transparent;
+    color: var(--white);
+    border: 1px solid var(--violet);
+    border-radius: 9999px;
+    font: inherit;
+    cursor: pointer;
+}
+input[type="file"]::file-selector-button:hover { background: var(--violet); }
+
+.hint { color: var(--gray); font-size: .9rem; margin: 1.25rem 0; }
+
+/* Кнопка */
+.btn {
+    display: inline-block;
+    padding: .85rem 2rem;
+    background: var(--violet);
+    color: var(--white);
+    border: 0;
+    border-radius: 9999px;
+    font: inherit;
+    font-weight: 600;
+    cursor: pointer;
+    transition: filter .2s;
+}
+.btn:hover { filter: brightness(1.12); }
+
+/* Сообщения об ошибках */
+.alert {
+    padding: .9rem 1.2rem;
+    margin-bottom: 1.5rem;
+    border: 1px solid var(--red);
+    border-radius: var(--radius-sm);
+    background: hsl(0 60% 20% / .4);
+}
+
+/* Список проверок */
+.checks { list-style: none; margin: 0; padding: 0; }
+.checks li {
+    display: flex;
+    justify-content: space-between;
+    gap: 1rem;
+    padding: .7rem 0;
+    border-bottom: 1px solid var(--border);
+}
+.checks li:last-child { border-bottom: 0; }
+
+@media (max-width: 600px) {
+    .header { flex-wrap: wrap; padding: 1rem; gap: .75rem; }
+    .title { padding-left: 0; border-left: 0; }
+    .checks li { flex-direction: column; gap: .2rem; }
+}
