@@ -94,22 +94,24 @@ def create_meta(check_id, title, files_info):
 def load_meta(check_id):
     meta_path = os.path.join(UPLOAD_FOLDER, check_id, "meta.json")
     if not os.path.exists(meta_path):
-        return None
-    else:
-        with open(meta_path, "r", encoding='utf-8') as meta_file:
-            return json.load(meta_file)
+        raise FileNotFoundError(meta_path)
+
+    with open(meta_path, "r", encoding='utf-8') as meta_file:
+        return json.load(meta_file)
 
 # функция вывода проверок файлов
 
 def get_all_checks():
     checks = []
-    if not os.path.exists(UPLOAD_FOLDER):
+    if not os.path.isdir(UPLOAD_FOLDER):
         return checks
     # вывод всех проверок
     for check_id in os.listdir(UPLOAD_FOLDER):
-        meta = load_meta(check_id)
-        if meta:
-            checks.append(meta)
+        try:
+            meta = load_meta(check_id)
+        except FileNotFoundError:
+            continue
+        checks.append(meta)
     checks.reverse()
     return checks
 
