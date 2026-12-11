@@ -1,0 +1,198 @@
+import pymupdf
+
+from pipeline.ocr import recognize_image_bytes
+
+
+# проверяет, попадают ли координаты текстового блока внутрь рамок какой-либо таблицы на странице,
+# чтобы текст из ячеек не дублировался дважды
+def is_box_inside_any_table(text_box, table_boxes):
+    tolerance = 3.0
+    for table_box in table_boxes:
+        left_ok = text_box[0] >= table_box[0] - tolerance
+        top_ok = text_box[1] >= table_box[1] - tolerance
+        right_ok = text_box[2] <= table_box[2] + tolerance
+        bottom_ok = text_box[3] <= table_box[3] + tolerance
+        if left_ok and top_ok and right_ok and bottom_ok:
+            return True
+    return False
+
+
+# проходит по всем ячейкам таблицы, заменяет переносы строк (\n) на обычные пробелы, а пустые значения (None) - на пустую строку ("")
+def clean_table_rows(raw_rows):
+    cleaned_rows = []
+    for row in raw_rows:
+        cleaned_row = []
+        for cell in row:
+            if cell is None:
+                cleaned_row.append("")
+            else:
+                cleaned_row.append(cell.replace("\n", " ").strip())
+        cleaned_rows.append(cleaned_row)
+    return cleaned_rows
+
+
+# ищет таблицу, извлекает строки, очищает ячейки и сохраняет координаты + словарь с основными хар-ми таблицы
+def extract_page_tables(page, file_stem, doc_name, doc_type, page_num):
+    table_blocks = []
+    table_boxes = []
+    found_tables = page.find_tables()
+
+    for table_index, table in enumerate(found_tables.tables):
+        raw_rows = table.extract()
+        if not raw_rows or len(raw_rows) < 2:
+            continue
+
+        cleaned_rows = clean_table_rows(raw_rows)
+        rounded_box = []
+        for coord in table.bbox:
+            rounded_box.append(round(coord, 1))
+        table_boxes.append(tuple(table.bbox))
+        table_blocks.append(
+            {
+                "id": f"{file_stem}:{page_num}:t{table_index}",
+                "doc": doc_name,
+                "doc_type": doc_type,
+                "page": page_num,
+                "kind": "table",
+                "bbox": rounded_box,
+                "rows": cleaned_rows,
+            }
+        )
+
+    return table_blocks, table_boxes
+
+
+# находит все картинки на странице, измеряет реальный размер, прогоняет через recognize_image_bytes
+# и возвращает словарь с основными хар-ми изображения
+def extract_page_images(
+    pdf_doc, page, file_stem, doc_name, doc_type, page_num, images_dir
+):
+    image_blocks = []
+    image_counter = 0
+
+    for image_info in page.get_images(full=True):
+        xref = image_info[0]
+        image_rects = page.get_image_rects(xref)
+        if not image_rects:
+            continue
+        first_rect = image_rects[0]
+        rect_width = first_rect.x1 - first_rect.x0
+        rect_height = first_rect.y1 - first_rect.y0
+
+        # отсекаем мелкие иконки, подписи и печати на полях
+        if rect_width < 150 or rect_height < 100:
+            continue
+
+        extracted = pdf_doc.extract_image(xref)
+        image_bytes = extracted["image"]
+        image_ext = extracted["ext"]
+
+        image_counter += 1
+        image_name = f"{file_stem}_{page_num}_{image_counter}.{image_ext}"
+        image_path = images_dir / image_name
+        image_path.write_bytes(image_bytes)
+
+        ocr_text = recognize_image_bytes(image_bytes, psm_mode=6)
+        rounded_box = [
+            round(first_rect.x0, 1),
+            round(first_rect.y0, 1),
+            round(first_rect.x1, 1),
+            round(first_rect.y1, 1),
+        ]
+
+        image_blocks.append(
+            {
+                "id": f"{file_stem}:{page_num}:i{image_counter}",
+                "doc": doc_name,
+                "doc_type": doc_type,
+                "page": page_num,
+                "kind": "image_ocr",
+                "bbox": rounded_box,
+                "image": f"images/{image_name}",
+                "text": ocr_text,
+            }
+        )
+
+    return image_blocks
+
+
+# открывает PDF и проходит по страницам: если это скан - отправляет целиком в ocr.py
+# если есть текстовый слой - достает таблицы (extract_page_tables), обычный текст и картинки (extract_page_images)
+def extract_pdf_blocks(pdf_path, doc_type, check_dir):
+    pdf_doc = pymupdf.open(pdf_path)
+    doc_name = pdf_path.name
+    file_stem = pdf_path.stem
+    images_dir = check_dir / "images"
+    images_dir.mkdir(parents=True, exist_ok=True)
+    all_blocks = []
+
+    for page_idx in range(len(pdf_doc)):
+        page = pdf_doc[page_idx]
+        page_num = page_idx + 1
+        native_text = str(page.get_text("text")).strip()
+
+        # если текстового слоя почти нет, считаем страницу сканом и распознаем целиком
+        if len(native_text) < 50:
+            pixmap = page.get_pixmap(dpi=300)
+            ocr_text = recognize_image_bytes(pixmap.tobytes("png"), psm_mode=6)
+            page_rect = page.rect
+            all_blocks.append(
+                {
+                    "id": f"{file_stem}:{page_num}:s0",
+                    "doc": doc_name,
+                    "doc_type": doc_type,
+                    "page": page_num,
+                    "kind": "scan_ocr",
+                    "bbox": [
+                        round(page_rect.x0, 1),
+                        round(page_rect.y0, 1),
+                        round(page_rect.x1, 1),
+                        round(page_rect.y1, 1),
+                    ],
+                    "text": ocr_text,
+                }
+            )
+            continue
+
+        table_blocks, table_boxes = extract_page_tables(
+            page, file_stem, doc_name, doc_type, page_num
+        )
+        all_blocks.extend(table_blocks)
+
+        text_block_index = 0
+        for raw_block in page.get_text("blocks"):
+            # тип блока 0 означает текст, остальные типы пропускаем
+            if raw_block[6] != 0:
+                continue
+
+            block_text = raw_block[4].strip()
+            if not block_text:
+                continue
+
+            text_box = (raw_block[0], raw_block[1], raw_block[2], raw_block[3])
+            if is_box_inside_any_table(text_box, table_boxes):
+                continue
+
+            rounded_text_box = []
+            for coord in text_box:
+                rounded_text_box.append(round(float(coord), 1))
+
+            all_blocks.append(
+                {
+                    "id": f"{file_stem}:{page_num}:b{text_block_index}",
+                    "doc": doc_name,
+                    "doc_type": doc_type,
+                    "page": page_num,
+                    "kind": "text",
+                    "bbox": rounded_text_box,
+                    "text": block_text,
+                }
+            )
+            text_block_index += 1
+
+        image_blocks = extract_page_images(
+            pdf_doc, page, file_stem, doc_name, doc_type, page_num, images_dir
+        )
+        all_blocks.extend(image_blocks)
+
+    return all_blocks
