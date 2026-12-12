@@ -1,4 +1,4 @@
-from pipeline.checks.arithmetic import arith_row
+from pipeline.checks.arithmetic import arith_row, arith_total
 
 entities = {
     "calc_rows": [
@@ -139,3 +139,200 @@ assert len(findings) == 1
 assert findings[0]["title"] == "Ошибка расчёта фактической стоимости в акте"
 
 print("Проверка отсутствующей плановой суммы пройдена")
+
+total_entities = {
+    "calc_rows": [
+        {
+            "sum": 24000.0,
+            "src": "contract:30:t0"
+        },
+        {
+            "sum": 10000.0,
+            "src": "contract:30:t0"
+        }
+    ],
+    "calc_total": {
+        "sum": 34000.0,
+        "src": "contract:30:t0"
+    },
+    "act_rows": [
+        {
+            "plan": {"sum": 100000.0},
+            "fact": {"sum": 50000.0},
+            "src": "act:2:t0"
+        },
+        {
+            "plan": {"sum": 200000.0},
+            "fact": {"sum": 150000.0},
+            "src": "act:2:t0"
+        }
+    ],
+    "act_totals": {
+        "plan": 300000.0,
+        "fact": 200000.0,
+        "src": "act:2:t0"
+    },
+    "fin_rows": [
+        {
+            "calc_sum": 250000.0,
+            "fact_sum": 175000.0,
+            "src": "fin_report:2:t0"
+        },
+        {
+            "calc_sum": 597000.0,
+            "fact_sum": 597000.0,
+            "src": "fin_report:2:t0"
+        }
+    ],
+    "fin_totals": {
+        "calc_sum": 847000.0,
+        "fact_sum": 772000.0,
+        "src": "fin_report:2:t0"
+    }
+}
+
+total_blocks = [
+    {
+        "id": "contract:30:t0",
+        "doc": "contract",
+        "page": 30
+    },
+    {
+        "id": "act:2:t0",
+        "doc": "act",
+        "page": 2
+    },
+    {
+        "id": "fin_report:2:t0",
+        "doc": "fin_report",
+        "page": 2
+    }
+]
+
+# Правильные итоги не должны создавать замечания
+findings = arith_total(total_entities, total_blocks)
+assert len(findings) == 0
+
+print("Проверка корректных итогов пройдена")
+
+
+# Ошибка итога калькуляции
+total_entities["calc_total"]["sum"] = 35000.0
+
+findings = arith_total(total_entities, total_blocks)
+assert len(findings) == 1
+assert findings[0]["check"] == "arith_total"
+assert findings[0]["title"] == "Ошибка итоговой суммы калькуляции"
+
+print("Проверка итога калькуляции пройдена")
+
+
+# Ошибка планового итога акта
+total_entities["calc_total"]["sum"] = 34000.0
+total_entities["act_totals"]["plan"] = 310000.0
+
+findings = arith_total(total_entities, total_blocks)
+assert len(findings) == 1
+assert findings[0]["title"] == "Ошибка плановой итоговой суммы акта"
+
+print("Проверка планового итога акта пройдена")
+
+
+# Ошибка фактического итога акта
+total_entities["act_totals"]["plan"] = 300000.0
+total_entities["act_totals"]["fact"] = 210000.0
+
+findings = arith_total(total_entities, total_blocks)
+assert len(findings) == 1
+assert findings[0]["title"] == "Ошибка фактической итоговой суммы акта"
+
+print("Проверка фактического итога акта пройдена")
+
+
+# Ошибка планового итога финансового отчёта
+total_entities["act_totals"]["fact"] = 200000.0
+total_entities["fin_totals"]["calc_sum"] = 850000.0
+
+findings = arith_total(total_entities, total_blocks)
+assert len(findings) == 1
+assert findings[0]["title"] == "Ошибка планового итога финансового отчёта"
+
+print("Проверка планового итога финотчёта пройдена")
+
+
+# Ошибка фактического итога финансового отчёта
+total_entities["fin_totals"]["calc_sum"] = 847000.0
+total_entities["fin_totals"]["fact_sum"] = 780000.0
+
+findings = arith_total(total_entities, total_blocks)
+assert len(findings) == 1
+assert findings[0]["title"] == "Ошибка фактического итога финансового отчёта"
+
+print("Проверка фактического итога финотчёта пройдена")
+
+# Отсутствие суммы строки не должно создавать ложную ошибку
+total_entities["fin_rows"][0]["fact_sum"] = None
+
+findings = arith_total(total_entities, total_blocks)
+assert len(findings) == 0
+
+print("Проверка неполных данных пройдена")
+
+
+# Без указанного итога сравнение невозможно
+total_entities["fin_rows"][0]["fact_sum"] = 175000.0
+total_entities["fin_totals"]["fact_sum"] = None
+
+findings = arith_total(total_entities, total_blocks)
+assert len(findings) == 0
+
+print("Проверка отсутствующего итога пройдена")
+
+
+# Проверяем допустимую погрешность
+total_entities["fin_totals"]["fact_sum"] = 772001.0
+
+findings = arith_total(total_entities, total_blocks)
+assert len(findings) == 0
+
+total_entities["fin_totals"]["fact_sum"] = 772002.0
+
+findings = arith_total(total_entities, total_blocks)
+assert len(findings) == 1
+
+print("Проверка погрешности итогов пройдена")
+
+
+# Без источников замечания не создаются
+findings = arith_total(total_entities, [])
+assert len(findings) == 0
+
+print("Проверка источников итогов пройдена")
+
+
+# Пустые документы не должны создавать замечания
+findings = arith_total({}, total_blocks)
+assert len(findings) == 0
+
+print("Проверка пустых документов пройдена")
+
+
+# Проверяем одновременное наличие нескольких ошибок
+total_entities["calc_total"]["sum"] = 35000.0
+
+findings = arith_total(total_entities, total_blocks)
+assert len(findings) == 2
+assert findings[0]["id"] == "arith_total-1"
+assert findings[1]["id"] == "arith_total-2"
+
+print("Проверка нескольких ошибок итогов пройдена")
+
+
+# Без источника отдельной строки итог не проверяем
+total_entities["calc_rows"][0]["src"] = None
+
+findings = arith_total(total_entities, total_blocks)
+assert len(findings) == 1
+assert findings[0]["title"] == "Ошибка фактического итога финансового отчёта"
+
+print("Проверка отсутствующего источника строки пройдена")
