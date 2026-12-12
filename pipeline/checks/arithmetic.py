@@ -1,3 +1,5 @@
+ARITHMETIC_TOLERANCE = 1.0
+
 def find_block(blocks, source_id):
     for block in blocks:
         if block.get("id") == source_id:
@@ -18,7 +20,7 @@ def check_row(row, values, blocks, title, finding_number):
     difference = abs(expected_sum - actual_sum)
 
     # Незначительные расхождения могут возникать при округлении
-    if difference <= 1:
+    if difference <= ARITHMETIC_TOLERANCE:
         return None
 
     source_id = row.get("src")
@@ -59,7 +61,7 @@ def check_row(row, values, blocks, title, finding_number):
 def arith_row(entities, blocks):
     findings = []
 
-    for row in entities.get("calc_rows", []):
+    for row in entities.get("calc_rows") or []:
         finding = check_row(
             row,
             row,
@@ -72,7 +74,7 @@ def arith_row(entities, blocks):
             findings.append(finding)
             
 
-    for row in entities.get("act_rows", []):
+    for row in entities.get("act_rows") or []:
         plan = row.get("plan") or {}
         fact = row.get("fact") or {}
 
@@ -140,7 +142,7 @@ def check_total(rows, field_name, totals, total_field,
     difference = abs(calculated_total - actual_total)
 
     # Незначительные расхождения могут возникать при округлении
-    if difference <= 1:
+    if difference <= ARITHMETIC_TOLERANCE:
         return None
 
     source_id = totals.get("src")
@@ -298,6 +300,14 @@ def find_primary_document(row, primary_docs):
     if len(document_refs) != 1:
         return None
 
+    # Подготавливаем реквизиты один раз перед поиском
+    reference = document_refs[0]
+    reference = reference.replace("№", " ")
+    reference = reference.replace(",", " ")
+    reference = reference.replace(";", " ")
+
+    reference_parts = reference.split()
+
     matching_documents = []
 
     for document in primary_docs:
@@ -307,15 +317,7 @@ def find_primary_document(row, primary_docs):
         if not number or page not in pages:
             continue
 
-        reference = document_refs[0]
-
         # Сравниваем номер целиком, чтобы не спутать 123 и 1234
-        reference = reference.replace("№", " ")
-        reference = reference.replace(",", " ")
-        reference = reference.replace(";", " ")
-
-        reference_parts = reference.split()
-
         if str(number) in reference_parts:
             matching_documents.append(document)
 
@@ -355,7 +357,7 @@ def sum_vs_primary(entities, blocks):
 
         difference = abs(fact_sum - primary_sum)
 
-        if difference <= 1:
+        if difference <= ARITHMETIC_TOLERANCE:
             continue
 
         row_source_id = row.get("src")

@@ -534,3 +534,30 @@ print("Проверка пустых данных первички пройде�
 assert len(sum_vs_primary(primary_entities, primary_blocks)) == 1
 
 print("Повторная проверка расхождения пройдена")
+
+null_entities = {
+    "calc_rows": None,
+    "calc_total": None,
+    "act_rows": None,
+    "act_totals": None,
+    "fin_rows": None,
+    "fin_totals": None,
+    "primary_docs": None
+}
+
+# Отсутствующие строки не должны приводить к ошибке
+assert arith_row(null_entities, []) == []
+
+print("Проверка null в arith_row пройдена")
+
+
+# Без строк и итогов невозможно проверить сумму
+assert arith_total(null_entities, []) == []
+
+print("Проверка null в arith_total пройдена")
+
+
+# Без финансовых и первичных документов сравнение невозможно
+assert sum_vs_primary(null_entities, []) == []
+
+print("Проверка null в sum_vs_primary пройдена")
