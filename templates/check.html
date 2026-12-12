@@ -49,9 +49,33 @@
     </section>
 
     <section class="card">
-        <h2>Замечания</h2>
-        <p class="muted">Проверка ещё не запускалась. Результаты появятся здесь после шага 5.</p>
-    </section>
+        <form action="{{ url_for('webstart.run_page', check_id=meta.check_id) }}" method="get">
+        <button type="submit" class="btn">
+            {% if findings %}Запустить заново{% else %}Запустить проверку{% endif %}
+        </button>
+    </form>
+
+    {% if findings %}
+        <table class="table">
+            <tr>
+                <th>Важность</th>
+                <th>Документ</th>
+                <th>Стр.</th>
+                <th>Замечание</th>
+            </tr>
+            {% for finding in findings %}
+                <tr>
+                    <td>{{ finding.severity }}</td>
+                    <td>{{ finding.doc_type }}</td>
+                    <td>{{ finding.page }}</td>
+                    <td>{{ finding.message }}</td>
+                </tr>
+            {% endfor %}
+        </table>
+    {% else %}
+        <p class="muted">Проверка ещё не запускалась.</p>
+    {% endif %}
+</section>
 </main>
 </body>
 </html>

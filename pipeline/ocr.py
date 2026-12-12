@@ -2,14 +2,17 @@
 # увеличивает контраст и передает в Tesseract, после чего мы получаем готовый текст для дальнейших проверок
 import io
 from pathlib import Path
-
+import shutil
 import pytesseract
 from PIL import Image, ImageOps
 
-# Если tesseract не прописан в PATH, находим его в стандартной папке установки Windows
-_DEFAULT_TESSERACT_WIN = Path(r"C:\Program Files\Tesseract-OCR\tesseract.exe")
-if _DEFAULT_TESSERACT_WIN.exists():
-    pytesseract.pytesseract.tesseract_cmd = str(_DEFAULT_TESSERACT_WIN)
+# Если tesseract не прописан в PATH, находим его в стандартной папке
+
+if not shutil.which("tesseract"):
+    for path in (Path("/usr/bin/tesseract"), Path("/usr/local/bin/tesseract")):
+        if path.exists():
+            pytesseract.pytesseract.tesseract_cmd = str(path)
+            break
 
 
 def prepare_image_for_ocr(image):
@@ -33,3 +36,5 @@ def recognize_image_bytes(image_bytes, psm_mode=6):
         clean_image, lang="rus+eng", config=tesseract_config
     )
     return recognize_text.strip()
+
+
