@@ -285,3 +285,126 @@ def arith_total(entities, blocks):
         findings.append(finding)
 
     return findings
+
+def find_primary_document(row, primary_docs):
+    document_refs = row.get("docs") or []
+    pages = row.get("pages") or []
+
+    # Без реквизитов и страниц нельзя надёжно связать документы
+    if not document_refs or not pages:
+        return None
+
+    # Несколько документов могут подтверждать разные части суммы
+    if len(document_refs) != 1:
+        return None
+
+    matching_documents = []
+
+    for document in primary_docs:
+        number = document.get("number")
+        page = document.get("page")
+
+        if not number or page not in pages:
+            continue
+
+        reference = document_refs[0]
+
+        # Сравниваем номер целиком, чтобы не спутать 123 и 1234
+        reference = reference.replace("№", " ")
+        reference = reference.replace(",", " ")
+        reference = reference.replace(";", " ")
+
+        reference_parts = reference.split()
+
+        if str(number) in reference_parts:
+            matching_documents.append(document)
+
+    # Неоднозначное соответствие может привести к ложной ошибке
+    if len(matching_documents) != 1:
+        return None
+
+    return matching_documents[0]
+
+def sum_vs_primary(entities, blocks):
+    findings = []
+
+    fin_rows = entities.get("fin_rows") or []
+    primary_docs = entities.get("primary_docs") or []
+
+    for row in fin_rows:
+        fact_sum = row.get("fact_sum")
+
+        if fact_sum is None:
+            continue
+
+        primary_document = find_primary_document(
+            row, primary_docs
+        )
+
+        if primary_document is None:
+            continue
+
+        primary_sum = primary_document.get("sum")
+
+        if primary_sum is None:
+            continue
+
+        # Детализация может содержать расходы за разные периоды
+        if primary_document.get("items"):
+            continue
+
+        difference = abs(fact_sum - primary_sum)
+
+        if difference <= 1:
+            continue
+
+        row_source_id = row.get("src")
+        primary_source_id = primary_document.get("src")
+
+        row_block = find_block(blocks, row_source_id)
+        primary_block = find_block(blocks, primary_source_id)
+
+        # Замечание должно подтверждаться обоими документами
+        if row_block is None or primary_block is None:
+            continue
+
+        finding = {
+            "id": f"sum_vs_primary-{len(findings) + 1}",
+            "check": "sum_vs_primary",
+            "category": "Расчёты",
+            "title": (
+                "Сумма финансового отчёта не совпадает "
+                "с первичным документом"
+            ),
+            "explanation": (
+                f"Строка {row.get('num')}: "
+                f"{row.get('name')}. "
+                f"В финансовом отчёте указано {fact_sum:.2f} руб., "
+                f"в первичном документе "
+                f"№ {primary_document.get('number')} — "
+                f"{primary_sum:.2f} руб. "
+                f"Расхождение составляет {difference:.2f} руб."
+            ),
+            "severity": "high",
+            "confidence": 0.95,
+            "manual_review": False,
+            "sources": [
+                {
+                    "src": row_source_id,
+                    "doc": row_block.get("doc"),
+                    "page": row_block.get("page"),
+                    "quote": str(fact_sum)
+                },
+                {
+                    "src": primary_source_id,
+                    "doc": primary_block.get("doc"),
+                    "page": primary_block.get("page"),
+                    "quote": str(primary_sum)
+                }
+            ]
+        }
+
+        findings.append(finding)
+
+    return findings
+

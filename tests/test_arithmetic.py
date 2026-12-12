@@ -1,4 +1,8 @@
-from pipeline.checks.arithmetic import arith_row, arith_total
+from pipeline.checks.arithmetic import (
+    arith_row,
+    arith_total,
+    sum_vs_primary
+)
 
 entities = {
     "calc_rows": [
@@ -336,3 +340,197 @@ assert len(findings) == 1
 assert findings[0]["title"] == "Ошибка фактического итога финансового отчёта"
 
 print("Проверка отсутствующего источника строки пройдена")
+
+primary_entities = {
+    "fin_rows": [
+        {
+            "num": "1",
+            "name": "Ежемесячная оплата сервиса рассылок",
+            "fact_sum": 175000.0,
+            "docs": ["Счёт-фактура № 10983"],
+            "pages": [12],
+            "src": "fin_report:2:t0"
+        }
+    ],
+    "primary_docs": [
+        {
+            "type": "invoice",
+            "number": "10983",
+            "sum": 180000.0,
+            "page": 12,
+            "src": "fin_report:12:b4"
+        }
+    ]
+}
+
+primary_blocks = [
+    {
+        "id": "fin_report:2:t0",
+        "doc": "fin_report",
+        "page": 2
+    },
+    {
+        "id": "fin_report:12:b4",
+        "doc": "fin_report",
+        "page": 12
+    }
+]
+
+# Проверяем обнаружение расхождения
+findings = sum_vs_primary(primary_entities, primary_blocks)
+
+assert len(findings) == 1
+assert findings[0]["check"] == "sum_vs_primary"
+assert len(findings[0]["sources"]) == 2
+
+print("Проверка расхождения с первичкой пройдена")
+
+
+# Одинаковые суммы не должны создавать замечание
+primary_entities["fin_rows"][0]["fact_sum"] = 180000.0
+
+assert len(sum_vs_primary(primary_entities, primary_blocks)) == 0
+
+print("Проверка совпадающих сумм пройдена")
+
+
+# Проверяем допустимую погрешность
+primary_entities["fin_rows"][0]["fact_sum"] = 179999.0
+
+assert len(sum_vs_primary(primary_entities, primary_blocks)) == 0
+
+primary_entities["fin_rows"][0]["fact_sum"] = 179998.0
+
+assert len(sum_vs_primary(primary_entities, primary_blocks)) == 1
+
+print("Проверка погрешности первички пройдена")
+
+
+# Без суммы финансового отчёта проверку пропускаем
+primary_entities["fin_rows"][0]["fact_sum"] = None
+
+assert len(sum_vs_primary(primary_entities, primary_blocks)) == 0
+
+print("Проверка отсутствующей фактической суммы пройдена")
+
+
+# Без суммы первичного документа проверку пропускаем
+primary_entities["fin_rows"][0]["fact_sum"] = 175000.0
+primary_entities["primary_docs"][0]["sum"] = None
+
+assert len(sum_vs_primary(primary_entities, primary_blocks)) == 0
+
+print("Проверка отсутствующей суммы первички пройдена")
+
+# Документ с другим номером не должен использоваться
+primary_entities["primary_docs"][0]["sum"] = 180000.0
+primary_entities["primary_docs"][0]["number"] = "10984"
+
+assert len(sum_vs_primary(primary_entities, primary_blocks)) == 0
+
+print("Проверка несовпадающего номера пройдена")
+
+
+# Частичное совпадение номера недостаточно
+primary_entities["primary_docs"][0]["number"] = "1098"
+
+assert len(sum_vs_primary(primary_entities, primary_blocks)) == 0
+
+print("Проверка частичного совпадения номера пройдена")
+
+
+# Документ на другой странице не должен использоваться
+primary_entities["primary_docs"][0]["number"] = "10983"
+primary_entities["primary_docs"][0]["page"] = 15
+
+assert len(sum_vs_primary(primary_entities, primary_blocks)) == 0
+
+print("Проверка несовпадающей страницы пройдена")
+
+
+# Без ссылки на документ проверку пропускаем
+primary_entities["primary_docs"][0]["page"] = 12
+primary_entities["fin_rows"][0]["docs"] = []
+
+assert len(sum_vs_primary(primary_entities, primary_blocks)) == 0
+
+print("Проверка отсутствующих реквизитов пройдена")
+
+
+# Без указания страницы проверку пропускаем
+primary_entities["fin_rows"][0]["docs"] = [
+    "Счёт-фактура № 10983"
+]
+primary_entities["fin_rows"][0]["pages"] = []
+
+assert len(sum_vs_primary(primary_entities, primary_blocks)) == 0
+
+print("Проверка отсутствующей страницы пройдена")
+
+# Несколько ссылок могут относиться к разным частям суммы
+primary_entities["fin_rows"][0]["pages"] = [12]
+primary_entities["fin_rows"][0]["docs"] = [
+    "Счёт-фактура № 10983",
+    "Счёт-фактура № 10984"
+]
+
+assert len(sum_vs_primary(primary_entities, primary_blocks)) == 0
+
+print("Проверка нескольких ссылок пройдена")
+
+
+# Неоднозначное соответствие первичных документов
+primary_entities["fin_rows"][0]["docs"] = [
+    "Счёт-фактура № 10983"
+]
+
+primary_entities["primary_docs"].append({
+    "type": "invoice",
+    "number": "10983",
+    "sum": 190000.0,
+    "page": 12,
+    "src": "fin_report:12:b4"
+})
+
+assert len(sum_vs_primary(primary_entities, primary_blocks)) == 0
+
+print("Проверка неоднозначного соответствия пройдена")
+
+
+# Документы с детализацией пока не сравниваем целиком
+primary_entities["primary_docs"].pop()
+
+primary_entities["primary_docs"][0]["items"] = [
+    {"sum": 100000.0},
+    {"sum": 80000.0}
+]
+
+assert len(sum_vs_primary(primary_entities, primary_blocks)) == 0
+
+print("Проверка документа с детализацией пройдена")
+
+
+# Без подтверждающих источников замечание не создаём
+primary_entities["primary_docs"][0]["items"] = []
+
+assert len(sum_vs_primary(primary_entities, [])) == 0
+
+print("Проверка отсутствующих источников пройдена")
+
+
+# Проверяем отсутствие одного из двух источников
+assert len(sum_vs_primary(primary_entities, primary_blocks[:1])) == 0
+
+print("Проверка отсутствующего источника первички пройдена")
+
+
+# Пустые данные не должны создавать замечания
+assert len(sum_vs_primary({}, primary_blocks)) == 0
+
+print("Проверка пустых данных первички пройдена")
+
+
+# После восстановления данных ошибка снова обнаруживается
+assert len(sum_vs_primary(primary_entities, primary_blocks)) == 1
+
+print("Повторная проверка расхождения пройдена")
