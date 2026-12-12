@@ -1,7 +1,14 @@
+import logging
+
 from pipeline.checks.arithmetic import (
     arith_row,
     arith_total,
     sum_vs_primary
+)
+
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(levelname)s | %(name)s | %(message)s"
 )
 
 entities = {

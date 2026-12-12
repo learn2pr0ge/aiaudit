@@ -1,3 +1,7 @@
+import logging
+
+logger = logging.getLogger(__name__)
+
 ARITHMETIC_TOLERANCE = 1.0
 
 def find_block(blocks, source_id):
@@ -14,6 +18,11 @@ def check_row(row, values, blocks, title, finding_number):
 
     # Без всех трёх значений проверить расчёт невозможно
     if quantity is None or price is None or actual_sum is None:
+        logger.info(
+            f"arith_row: проверка позиции {row.get('num')} "
+            f"пропущена — отсутствует количество, цена или сумма. "
+            f"Источник: {row.get('src')}"
+        )
         return None
 
     expected_sum = quantity * price
@@ -28,6 +37,10 @@ def check_row(row, values, blocks, title, finding_number):
 
     # Без подтверждающего источника замечание не создаём
     if source_block is None:
+        logger.warning(
+            f"arith_row: проверка позиции {row.get('num')} "
+            f"пропущена — не найден источник {source_id}"
+        )
         return None
 
     finding = {
@@ -60,8 +73,22 @@ def check_row(row, values, blocks, title, finding_number):
 
 def arith_row(entities, blocks):
     findings = []
+    
+    calc_rows = entities.get("calc_rows") or []
+    act_rows = entities.get("act_rows") or []
 
-    for row in entities.get("calc_rows") or []:
+    # Без извлечённых строк арифметику проверить невозможно
+    if not calc_rows:
+        logger.info(
+            "arith_row: проверка калькуляции пропущена — нет строк"
+        )
+
+    if not act_rows:
+        logger.info(
+            "arith_row: проверка акта пропущена — нет строк"
+        )
+
+    for row in calc_rows:
         finding = check_row(
             row,
             row,
@@ -74,7 +101,7 @@ def arith_row(entities, blocks):
             findings.append(finding)
             
 
-    for row in entities.get("act_rows") or []:
+    for row in act_rows:
         plan = row.get("plan") or {}
         fact = row.get("fact") or {}
 
@@ -136,7 +163,18 @@ def check_total(rows, field_name, totals, total_field,
     actual_total = totals.get(total_field)
 
     # Без полной суммы строк и указанного итога сравнение невозможно
-    if calculated_total is None or actual_total is None:
+    if calculated_total is None:
+        logger.info(
+            f"arith_total: {title} — проверка пропущена, "
+            "отсутствуют строки или суммы отдельных строк"
+        )
+        return None
+
+    if actual_total is None:
+        logger.info(
+            f"arith_total: {title} — проверка пропущена, "
+            "отсутствует итоговая сумма"
+        )
         return None
 
     difference = abs(calculated_total - actual_total)
@@ -150,6 +188,10 @@ def check_total(rows, field_name, totals, total_field,
 
     # Без подтверждающего источника замечание не создаём
     if source_block is None:
+        logger.warning(
+            f"arith_total: {title} — проверка пропущена, "
+            f"не найден источник итога {source_id}"
+        )
         return None
 
     sources = [
@@ -169,6 +211,10 @@ def check_total(rows, field_name, totals, total_field,
         row_block = find_block(blocks, row_source_id)
 
         if row_block is None:
+            logger.warning(
+                f"arith_total: {title} — проверка пропущена, "
+                f"не найден источник строки {row_source_id}"
+            )
             return None
 
         # Один блок может содержать несколько строк таблицы
@@ -294,10 +340,19 @@ def find_primary_document(row, primary_docs):
 
     # Без реквизитов и страниц нельзя надёжно связать документы
     if not document_refs or not pages:
+        logger.info(
+            f"sum_vs_primary: строка {row.get('num')} — "
+            "отсутствуют реквизиты или страницы первичного документа"
+        )
         return None
 
     # Несколько документов могут подтверждать разные части суммы
     if len(document_refs) != 1:
+        logger.info(
+            f"sum_vs_primary: строка {row.get('num')} — "
+            "сопоставление нескольких первичных документов "
+            "пока не поддерживается"
+        )
         return None
 
     # Подготавливаем реквизиты один раз перед поиском
@@ -322,7 +377,18 @@ def find_primary_document(row, primary_docs):
             matching_documents.append(document)
 
     # Неоднозначное соответствие может привести к ложной ошибке
-    if len(matching_documents) != 1:
+    if not matching_documents:
+        logger.info(
+            f"sum_vs_primary: строка {row.get('num')} — "
+            "соответствующий первичный документ не найден"
+        )
+        return None
+
+    if len(matching_documents) > 1:
+        logger.info(
+            f"sum_vs_primary: строка {row.get('num')} — "
+            "найдено несколько подходящих первичных документов"
+        )
         return None
 
     return matching_documents[0]
@@ -332,11 +398,29 @@ def sum_vs_primary(entities, blocks):
 
     fin_rows = entities.get("fin_rows") or []
     primary_docs = entities.get("primary_docs") or []
+    
+    if not fin_rows:
+        logger.info(
+            "sum_vs_primary: проверка пропущена — "
+            "нет строк финансового отчёта"
+        )
+        return findings
+
+    if not primary_docs:
+        logger.info(
+            "sum_vs_primary: проверка пропущена — "
+            "нет первичных документов"
+        )
+        return findings
 
     for row in fin_rows:
         fact_sum = row.get("fact_sum")
 
         if fact_sum is None:
+            logger.info(
+                f"sum_vs_primary: строка {row.get('num')} — "
+                "отсутствует фактическая сумма"
+            )
             continue
 
         primary_document = find_primary_document(
@@ -349,10 +433,19 @@ def sum_vs_primary(entities, blocks):
         primary_sum = primary_document.get("sum")
 
         if primary_sum is None:
+            logger.info(
+                f"sum_vs_primary: строка {row.get('num')} — "
+                "отсутствует сумма первичного документа"
+            )
             continue
 
         # Детализация может содержать расходы за разные периоды
         if primary_document.get("items"):
+            logger.info(
+                f"sum_vs_primary: строка {row.get('num')} — "
+                "сопоставление документов с детализацией "
+                "пока не поддерживается"
+            )
             continue
 
         difference = abs(fact_sum - primary_sum)
@@ -368,6 +461,12 @@ def sum_vs_primary(entities, blocks):
 
         # Замечание должно подтверждаться обоими документами
         if row_block is None or primary_block is None:
+            logger.warning(
+                f"sum_vs_primary: строка {row.get('num')} — "
+                "не найдены необходимые подтверждающие источники. "
+                f"Финотчёт: {row_source_id}, "
+                f"первичный документ: {primary_source_id}"
+            )
             continue
 
         finding = {
