@@ -70,6 +70,33 @@ def arith_row(entities, blocks):
 
         if finding is not None:
             findings.append(finding)
+            
 
+    for row in entities.get("act_rows", []):
+        plan = row.get("plan") or {}
+        fact = row.get("fact") or {}
+
+        finding = check_row(
+            row,
+            plan,
+            blocks,
+            "Ошибка расчёта плановой стоимости в акте",
+            len(findings) + 1
+        )
+
+        if finding is not None:
+            findings.append(finding)
+
+        finding = check_row(
+            row,
+            fact,
+            blocks,
+            "Ошибка расчёта фактической стоимости в акте",
+            len(findings) + 1
+        )
+
+        if finding is not None:
+            findings.append(finding)
+            
     return findings
 
