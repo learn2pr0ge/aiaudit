@@ -1,10 +1,10 @@
 """
 Основной файл роутингов Flask
 """
-
+from pathlib import Path
 from flask import Blueprint, request, render_template, flash, redirect, url_for, session, abort
 from src.storage import create_check_id, get_pdf_info, save_files, create_meta, load_meta, get_all_checks
-
+from pipeline.parse import parse_check
 
 webstart = Blueprint("webstart", __name__)
 DOC_TYPES = ["contract", "act", "invoice", "content_report", "fin_report"]
@@ -65,6 +65,13 @@ def check_page(check_id):
     except FileNotFoundError:
         abort(404)
     return render_template("check.html", meta=meta, doc_names=DOC_NAMES)
+
+@webstart.route("/check/<check_id>/run", methods=["GET"])
+def run_page(check_id):
+    meta_dir = Path('data/uploads/' + check_id)
+    parse_check(meta_dir)
+    return render_template("success_run.html")
+
 
 
 
