@@ -1,0 +1,74 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Замечание {{ finding.id }} - AI Auditor</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
+</head>
+<body>
+<header class="header">
+    <div class="logo">
+        <img src="{{ url_for('static', filename='img/logo-mec.svg') }}" alt="Московский экспортный центр">
+    </div>
+    <div class="title">AI Auditor документации</div>
+</header>
+
+<main class="container wide">
+    <div class="actions">
+        <a class="btn btn-small" href="{{ url_for('webstart.report_page', check_id=check_id) }}"> К отчёту</a>
+    </div>
+
+    <section class="card">
+        <p class="muted">Замечание №{{ finding.id }} · {{ finding.category }}</p>
+        <h1 class="finding-title">{{ finding.title }}</h1>
+        <p>{{ finding.explanation }}</p>
+        <p>
+            Важность: <span class="sev-{{ finding.severity }}">{{ finding.severity }}</span>
+            · уверенность {{ (finding.confidence * 100)|round|int }}%
+            {% if finding.manual_review %}<span class="tag">проверить вручную</span>{% endif %}
+        </p>
+
+        {% if finding.llm_reason %}
+            <div class="llm-reason">
+                <b>Обоснование LLM:</b> {{ finding.llm_reason }}
+            </div>
+        {% endif %}
+    </section>
+
+    {% for source in finding.sources %}
+        <section class="card">
+            <h2>{{ source.doc }}, стр. {{ source.page }}</h2>
+            {% if source.quote %}
+                <p class="muted">«{{ source.quote }}»</p>
+            {% endif %}
+            <img class="page-image"
+                 src="{{ url_for('webstart.page_image', check_id=check_id, doc=source.doc, page=source.page, hl=source.hl) }}"
+                 alt="Страница {{ source.page }}">
+        </section>
+    {% endfor %}
+
+    <section class="card">
+        <h2>Ваша оценка</h2>
+        {% if verdict %}
+            <p>
+                Сейчас:
+                {% if verdict.verdict == "confirmed" %}подтверждено{% else %}ложное срабатывание{% endif %}
+                {% if verdict.comment %}— {{ verdict.comment }}{% endif %}
+            </p>
+        {% endif %}
+
+        <form method="post" action="{{ url_for('webstart.save_feedback', check_id=check_id, finding_id=finding.id) }}">
+            <label class="field">
+                <span class="field-label">Комментарий <span class="muted">(необязательно)</span></span>
+                <input type="text" name="comment" placeholder="Например: раздел есть на стр. 7">
+            </label>
+            <div class="actions">
+                <button class="btn" type="submit" name="verdict" value="confirmed">Подтверждаю</button>
+                <button class="btn btn-outline" type="submit" name="verdict" value="false_positive">Ложное срабатывание</button>
+            </div>
+        </form>
+    </section>
+</main>
+</body>
+</html>
