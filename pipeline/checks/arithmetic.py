@@ -1,4 +1,6 @@
+from datetime import datetime
 import logging
+import re
 
 logger = logging.getLogger(__name__)
 
@@ -359,60 +361,108 @@ def find_primary_document(row, primary_docs):
     document_refs = row.get("docs") or []
     pages = row.get("pages") or []
 
-    # Без реквизитов и страниц нельзя надёжно связать документы
     if not document_refs or not pages:
         logger.info(
             f"sum_vs_primary: строка {row.get('num')} — "
-            "отсутствуют реквизиты или страницы первичного документа"
+            "отсутствуют реквизиты или страницы"
         )
         return None
 
-    # Несколько документов могут подтверждать разные части суммы
-    if len(document_refs) != 1:
-        logger.info(
-            f"sum_vs_primary: строка {row.get('num')} — "
-            "сопоставление нескольких первичных документов "
-            "пока не поддерживается"
-        )
+    selected_reference = None
+
+    if len(document_refs) == 1:
+        selected_reference = document_refs[0]
+    else:
+        invoice_references = []
+
+        # Не складываем документы одной хозяйственной операции
+        for reference in document_refs:
+            normalized_reference = reference.lower()
+            normalized_reference = normalized_reference.replace("ё", "е")
+
+            if (
+                "счет-фактура" in normalized_reference
+                or "с\\ф" in normalized_reference
+                or "с/ф" in normalized_reference
+            ):
+                invoice_references.append(reference)
+
+        # При нескольких счетах-фактурах сумма неоднозначна
+        if len(invoice_references) != 1:
+            logger.info(
+                f"sum_vs_primary: строка {row.get('num')} — "
+                "невозможно однозначно выбрать первичный документ"
+            )
+            return None
+
+        selected_reference = invoice_references[0]
+
+    # Извлекаем именно номер документа, а не числа из даты
+    number_matches = re.findall(
+        r"№\s*([\w/-]+)",
+        selected_reference
+    )
+
+    if len(number_matches) != 1:
         return None
 
-    # Подготавливаем реквизиты один раз перед поиском
-    reference = document_refs[0]
-    reference = reference.replace("№", " ")
-    reference = reference.replace(",", " ")
-    reference = reference.replace(";", " ")
-
-    reference_parts = reference.split()
+    reference_number = number_matches[0].upper()
 
     matching_documents = []
 
     for document in primary_docs:
         number = document.get("number")
-        page = document.get("page")
 
-        if not number or page not in pages:
+        if not number:
             continue
 
-        # Сравниваем номер целиком, чтобы не спутать 123 и 1234
-        if str(number) in reference_parts:
+        if str(number).strip().upper() == reference_number:
             matching_documents.append(document)
 
-    # Неоднозначное соответствие может привести к ложной ошибке
-    if not matching_documents:
+    if len(matching_documents) != 1:
         logger.info(
             f"sum_vs_primary: строка {row.get('num')} — "
-            "соответствующий первичный документ не найден"
+            "первичный документ не найден или неоднозначен"
         )
         return None
 
-    if len(matching_documents) > 1:
-        logger.info(
-            f"sum_vs_primary: строка {row.get('num')} — "
-            "найдено несколько подходящих первичных документов"
-        )
-        return None
+    primary_document = matching_documents[0]
 
-    return matching_documents[0]
+    # При нескольких ссылках проверяем тип выбранного документа
+    if len(document_refs) > 1:
+        if primary_document.get("type") != "vat_invoice":
+            return None
+        
+        
+# Проверяем дату, чтобы не сопоставить разные документы
+    reference_date_match = re.search(
+        r"\bот\s+(\d{1,2}\.\d{1,2}\.\d{4}|\d{1,2}\.\d{1,2}\.\d{2})\b",
+        selected_reference
+    )
+
+    if reference_date_match:
+        reference_date = reference_date_match.group(1)
+
+        date_format = "%d.%m.%Y"
+
+        if len(reference_date.split(".")[-1]) == 2:
+            date_format = "%d.%m.%y"
+
+        try:
+            reference_date = datetime.strptime(
+                reference_date, date_format
+            ).date().isoformat()
+        except ValueError:
+            return None
+
+        if primary_document.get("date") != reference_date:
+            logger.info(
+                f"sum_vs_primary: строка {row.get('num')} — "
+                "дата первичного документа не совпадает"
+            )
+            return None
+
+    return primary_document
 
 def sum_vs_primary(entities, blocks):
     findings = []

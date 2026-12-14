@@ -558,13 +558,21 @@ assert len(sum_vs_primary(primary_entities, primary_blocks)) == 0
 print("Проверка частичного совпадения номера пройдена")
 
 
-# Документ на другой странице не должен использоваться
+# Ошибочная ссылка на страницу не мешает поиску по номеру
 primary_entities["primary_docs"][0]["number"] = "10983"
 primary_entities["primary_docs"][0]["page"] = 15
+primary_blocks[1]["page"] = 15
 
-assert len(sum_vs_primary(primary_entities, primary_blocks)) == 0
+findings = sum_vs_primary(primary_entities, primary_blocks)
 
-print("Проверка несовпадающей страницы пройдена")
+assert len(findings) == 1
+assert findings[0]["sources"][1]["page"] == 15
+
+# Восстанавливаем страницу для следующих тестов
+primary_entities["primary_docs"][0]["page"] = 12
+primary_blocks[1]["page"] = 12
+
+print("Проверка поиска документа на другой странице пройдена")
 
 
 # Без ссылки на документ проверку пропускаем
@@ -653,6 +661,100 @@ print("Проверка пустых данных первички пройде�
 assert len(sum_vs_primary(primary_entities, primary_blocks)) == 1
 
 print("Повторная проверка расхождения пройдена")
+
+# Проверяем выбор счёта-фактуры среди нескольких документов
+primary_row = primary_entities["fin_rows"][0]
+primary_document = primary_entities["primary_docs"][0]
+
+primary_row["docs"] = [
+    "Счет-оферта № БПСС-004377 от 03.07.25",
+    "с\\ф № 10983 от 30.11.25",
+    "Акт № 10937 от 30.11.25",
+    "счет №11095 от 30.11.25"
+]
+
+primary_row["pages"] = [5]
+primary_row["fact_sum"] = 175000.0
+
+primary_document["type"] = "vat_invoice"
+primary_document["sum"] = 180000.0
+primary_document["date"] = "2025-11-30"
+
+findings = sum_vs_primary(primary_entities, primary_blocks)
+
+assert len(findings) == 1
+assert findings[0]["check"] == "sum_vs_primary"
+assert "5000.00" in findings[0]["explanation"]
+assert len(findings[0]["sources"]) == 2
+
+print("Проверка выбора счёта-фактуры пройдена")
+
+
+# При совпадающих суммах замечание не создаём
+primary_row["fact_sum"] = 180000.0
+
+assert len(sum_vs_primary(primary_entities, primary_blocks)) == 0
+
+print("Проверка совпадения сумм нескольких документов пройдена")
+
+
+# Без суммы счёта-фактуры сравнение невозможно
+primary_row["fact_sum"] = 175000.0
+primary_document["sum"] = None
+
+assert len(sum_vs_primary(primary_entities, primary_blocks)) == 0
+
+print("Проверка отсутствующей суммы счёта-фактуры пройдена")
+
+
+# Документ другого типа не используем вместо счёта-фактуры
+primary_document["sum"] = 180000.0
+primary_document["type"] = "payment_order"
+
+assert len(sum_vs_primary(primary_entities, primary_blocks)) == 0
+
+print("Проверка несовпадающего типа документа пройдена")
+
+
+# Несколько счетов-фактур не позволяют однозначно выбрать сумму
+primary_document["type"] = "vat_invoice"
+
+primary_row["docs"].append(
+    "Счёт-фактура № 10984 от 30.11.25"
+)
+
+assert len(sum_vs_primary(primary_entities, primary_blocks)) == 0
+
+print("Проверка нескольких счетов-фактур пройдена")
+
+# Восстанавливаем единственную ссылку на счёт-фактуру
+primary_row["docs"].pop()
+
+# Несовпадающая дата исключает сопоставление
+primary_document["date"] = "2025-10-30"
+
+assert len(sum_vs_primary(primary_entities, primary_blocks)) == 0
+
+print("Проверка несовпадающей даты пройдена")
+
+
+# Без даты нельзя подтвердить соответствие документов
+primary_document["date"] = None
+
+assert len(sum_vs_primary(primary_entities, primary_blocks)) == 0
+
+print("Проверка отсутствующей даты пройдена")
+
+
+# При совпадении реквизитов проверяем сумму
+primary_document["date"] = "2025-11-30"
+
+findings = sum_vs_primary(primary_entities, primary_blocks)
+
+assert len(findings) == 1
+assert "5000.00" in findings[0]["explanation"]
+
+print("Проверка совпадающей даты пройдена")
 
 null_entities = {
     "calc_rows": None,
