@@ -211,7 +211,11 @@ row["docs"] = [
     "Счет № 123 от 01.11.2025"
 ]
 
-assert len(ref_page(entities, blocks)) == 0
+findings = ref_page(entities, blocks)
+
+assert len(findings) == 1
+assert findings[0]["check"] == "ref_page"
+assert findings[0]["sources"][1]["page"] == 5
 
 print("Несколько ссылок — тест пройден")
 
@@ -445,6 +449,20 @@ assert len(ref_requisites(entities, blocks)) == 0
 
 print("Несколько ссылок на документы — тест пройден")
 
+# Проверяем ошибку в реквизитах среди нескольких ссылок
+row["docs"] = [
+    "Счет-оферта № БПСС-004377 от 04.07.25",
+    "Счет № 123 от 01.11.2025"
+]
+
+findings = ref_requisites(entities, blocks)
+
+assert len(findings) == 1
+assert findings[0]["title"] == (
+    "Дата первичного документа не совпадает"
+)
+
+print("Ошибка реквизитов среди нескольких ссылок — тест пройден")
 
 row["docs"] = [
     "Счет-оферта № БПСС-004377 от 04.07.25"

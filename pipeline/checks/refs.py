@@ -164,36 +164,29 @@ def add_reference_finding(
     findings.append(finding)
 
 
-def get_row_reference(row, check_name):
+def get_row_references(row, check_name):
     document_refs = row.get("docs") or []
     pages = row.get("pages") or []
+
+    references = []
 
     if not document_refs or not pages:
         logger.info(
             f"{check_name}: строка {row.get('num')} — "
             "отсутствуют реквизиты или страницы"
         )
-        return None
+        return references
 
-    # Пока связь нескольких документов со страницами неоднозначна
-    if len(document_refs) != 1:
-        logger.info(
-            f"{check_name}: строка {row.get('num')} — "
-            "сопоставление нескольких ссылок пока не поддерживается"
-        )
-        return None
+    # Обрабатываем каждую ссылку отдельно
+    for document_ref in document_refs:
+        reference = parse_reference(document_ref)
 
-    reference = parse_reference(document_refs[0])
+        if not reference.get("number") and not reference.get("date"):
+            continue
 
-    if not reference.get("number") and not reference.get("date"):
-        logger.info(
-            f"{check_name}: строка {row.get('num')} — "
-            "не удалось извлечь номер или дату из ссылки"
-        )
-        return None
+        references.append(reference)
 
-    return reference
-
+    return references
 
 def find_documents_by_reference(reference, primary_docs):
     matching_documents = []
@@ -311,18 +304,16 @@ def ref_page(entities, blocks):
         return findings
 
     for row in fin_rows:
-        reference = get_row_reference(row, "ref_page")
+        references = get_row_references(row, "ref_page")
 
-        if reference is None:
-            continue
-
-        check_reference_page(
-            row,
-            reference,
-            primary_docs,
-            blocks,
-            findings
-        )
+        for reference in references:
+            check_reference_page(
+                row,
+                reference,
+                primary_docs,
+                blocks,
+                findings
+            )
 
     return findings
 
@@ -476,37 +467,35 @@ def ref_requisites(entities, blocks):
         return findings
 
     for row in fin_rows:
-        reference = get_row_reference(
+        references = get_row_references(
             row,
             "ref_requisites"
         )
 
-        if reference is None:
-            continue
+        for reference in references:
+            document = find_requisites_document(
+                row,
+                reference,
+                primary_docs
+            )
 
-        document = find_requisites_document(
-            row,
-            reference,
-            primary_docs
-        )
+            if document is None:
+                continue
 
-        if document is None:
-            continue
+            check_document_number(
+                row,
+                reference,
+                document,
+                blocks,
+                findings
+            )
 
-        check_document_number(
-            row,
-            reference,
-            document,
-            blocks,
-            findings
-        )
-
-        check_document_date(
-            row,
-            reference,
-            document,
-            blocks,
-            findings
-        )
+            check_document_date(
+                row,
+                reference,
+                document,
+                blocks,
+                findings
+            )
 
     return findings
