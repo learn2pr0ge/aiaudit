@@ -1,10 +1,12 @@
 """
 Основной файл роутингов Flask
 """
+import json
 from pathlib import Path
-from flask import Blueprint, request, render_template, flash, redirect, url_for, session, abort, jsonify
+from flask import Blueprint, request, render_template, flash, redirect, url_for, session, abort, jsonify, json, send_file
 from src.storage import create_check_id, get_pdf_info, save_files, create_meta, load_meta, get_all_checks
 from src.runner import start_pipeline, read_status
+from src.render_hl import draw_box
 
 webstart = Blueprint("webstart", __name__)
 DOC_TYPES = ["contract", "act", "invoice", "content_report", "fin_report"]
@@ -80,6 +82,63 @@ def status_page(check_id):
     meta_dir = Path('data/uploads/' + check_id)
     return jsonify(read_status(meta_dir))
 
+# роут отображения репорта
 
+@webstart.route("/report/<check_id>", methods=["GET"])
+def report_page(check_id):
+    meta_dir = Path('data/uploads/' + check_id)
+    findings_path = meta_dir / 'findings.json'
+    # проверка наличия файла
+    if not findings_path.exists():
+        return render_template("report.html", check_id=check_id, findings = [], counts=None)
+    with open(findings_path) as file:
+        findings = json.load(file)
+    counts = {
+        "high": 0,
+        "medium": 0,
+        "low": 0,
+        "manual": 0
+    }
+
+    for finding in findings:
+        severity = finding.get("severity", "low")
+        if severity in counts:
+            counts[severity] += 1
+        if finding.get("manual_review"):
+            counts["manual"] += 1
+
+    # достаем bbox для каждого источника по id блока
+    blocks_by_id = {}
+    blocks_path = meta_dir / 'blocks.json'
+    if blocks_path.exists():
+        with open(blocks_path, encoding='utf-8') as file:
+            blocks = json.load(file)
+        for block in blocks:
+            blocks_by_id[block["id"]] = block
+
+    for finding in findings:
+        for source in finding.get("sources", []):
+            block = blocks_by_id.get(source.get("src"))
+            source["h1"] = None
+            if block and block.get("bbox"):
+                bbox = block["bbox"]
+                source["hl"] = str(str(bbox[0]) + "," + str(bbox[1]) + "," + str(bbox[2]) + "," + str(bbox[3]))
+
+
+
+    return render_template("report.html", check_id=check_id, findings=findings, counts=counts)
+
+
+# роут рендеринга картинки с прямоугольником
+
+@webstart.route('/page/<check_id>/<doc>/<int:page>', methods=["GET"])
+def page_image(check_id, doc, page):
+    doc_name = Path(doc).stem
+    png_path = Path('data/uploads/' + check_id) / "pages" / ( doc_name + '_' + str(page) + '.png')
+    if not png_path.exists():
+        abort(404)
+    hl = request.args.get("hl")
+    image = draw_box(png_path, hl)
+    return send_file(image, mimetype='image/png')
 
 

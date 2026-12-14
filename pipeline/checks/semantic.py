@@ -298,9 +298,13 @@ if __name__ == "__main__":
     with open(check_folder + "/blocks.json", encoding="utf-8") as blocks_file:
         blocks = json.load(blocks_file)
 
+
+
     result = tz_coverage(entities, blocks)
     print(json.dumps(result, ensure_ascii=False, indent=2))
     print("Замечаний:", len(result))
+    with open(check_folder + "/findings.json", "w", encoding="utf-8") as findings_file:
+        json.dump(result, findings_file, ensure_ascii=False, indent=2)
 
 
 

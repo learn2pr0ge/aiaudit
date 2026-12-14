@@ -131,6 +131,7 @@ input[type="file"]::file-selector-button:hover { background: var(--violet); }
     font-weight: 600;
     cursor: pointer;
     transition: filter .2s;
+    text-decoration: none;
 }
 .btn:hover { filter: brightness(1.12); }
 
@@ -183,3 +184,44 @@ input[type="file"]::file-selector-button:hover { background: var(--violet); }
 }
 
 .hidden { display: none; }
+
+/* Страница отчёта */
+.container.wide { max-width: 1200px; }
+
+.summary {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 2rem;
+}
+.summary div { display: flex; flex-direction: column; }
+.big { font-size: 2rem; font-weight: 700; line-height: 1.1; }
+
+.findings { width: 100%; border-collapse: collapse; }
+.findings th, .findings td {
+    padding: .75rem .5rem;
+    border-bottom: 1px solid var(--border);
+    text-align: left;
+    vertical-align: top;
+}
+.findings th { color: var(--gray); font-weight: 500; }
+
+/* Цвета важности */
+.sev-high { color: var(--red); }
+.sev-medium { color: hsl(40 100% 60%); }
+.sev-low { color: var(--gray); }
+
+.tag {
+    display: inline-block;
+    margin-top: .4rem;
+    padding: .1rem .6rem;
+    border: 1px solid var(--violet);
+    border-radius: 9999px;
+    font-size: .8rem;
+}
+
+/* Ряд кнопок над отчётом */
+.actions {
+    display: flex;
+    gap: 1rem;
+    margin-bottom: 1.5rem;
+}

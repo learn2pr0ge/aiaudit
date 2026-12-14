@@ -30,7 +30,7 @@
         <div id="error" class="alert hidden"></div>
 
         <div id="buttons" class="hidden">
-            <a class="btn" href="{{ url_for('webstart.check_page', check_id=check_id) }}">Вернуться к проверке</a>
+            <a class="btn" href="url_for('webstart.report_page', check_id=check_id">Открыть отчет</a>
         </div>
     </section>
 </main>
@@ -55,6 +55,7 @@ function updateStatus() {
                 // Проверка закончилась, показываем кнопку
                 document.getElementById("spinner").classList.add("hidden");
                 document.getElementById("buttons").classList.remove("hidden");
+                window.location.href = "/report/{{ check_id }}";
                 return;
             }
 
