@@ -508,11 +508,12 @@ def period_screens(entities, blocks):
             )
             continue
 
-        # Проверяем только даты на изображениях содержательного отчёта
+        
+        # Учитываем отдельные изображения и отсканированные страницы
         if source_block.get("doc_type") != "content_report":
             continue
 
-        if source_block.get("kind") != "image_ocr":
+        if source_block.get("kind") not in ("image_ocr", "scan_ocr"):
             continue
 
         date_range = parse_date_range(
@@ -536,9 +537,9 @@ def period_screens(entities, blocks):
         add_date_finding(
             findings,
             "period_screens",
-            "Дата на скриншоте вне отчётного периода",
+            "Дата в содержательном отчёте вне отчётного периода",
             (
-                f"На скриншоте указана дата "
+                f"В содержательном отчёте указана дата "
                 f"{extracted_date.get('value')}. "
                 f"Отчётный период: {start_date} — {end_date}."
             ),

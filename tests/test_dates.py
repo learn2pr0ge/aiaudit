@@ -464,6 +464,48 @@ assert len(period_screens({}, blocks)) == 0
 print("Пустые данные скриншотов — тест пройден")
 
 
+# Проверяем даты на отсканированных страницах
+blocks[3]["kind"] = "scan_ocr"
+
+screen_date["value"] = "2025-11-15"
+screen_date["raw"] = "15.11.2025"
+
+assert len(period_screens(entities, blocks)) == 0
+print("Корректная дата scan_ocr — тест пройден")
+
+
+screen_date["value"] = "2025-10-31"
+screen_date["raw"] = "31.10.2025"
+
+findings = period_screens(entities, blocks)
+
+assert len(findings) == 1
+assert findings[0]["check"] == "period_screens"
+assert len(findings[0]["sources"]) == 2
+assert findings[0]["sources"][0]["quote"] == "31.10.2025"
+
+print("Дата scan_ocr до периода — тест пройден")
+
+
+screen_date["value"] = "2025-12-18"
+screen_date["raw"] = "18.12.2025"
+
+assert len(period_screens(entities, blocks)) == 1
+print("Дата scan_ocr после периода — тест пройден")
+
+
+screen_date["value"] = None
+screen_date["raw"] = None
+
+assert len(period_screens(entities, blocks)) == 0
+print("Отсутствующая дата scan_ocr — тест пройден")
+
+
+# Восстанавливаем данные для последующих тестов
+blocks[3]["kind"] = "image_ocr"
+screen_date["value"] = "2025-11"
+screen_date["raw"] = "ноябрь 2025"
+
 # ==================================================
 # ОБЩИЕ ПРОВЕРКИ
 # ==================================================
