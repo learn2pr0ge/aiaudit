@@ -1,0 +1,69 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Проверка запущена — AI Auditor</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
+</head>
+<body>
+<header class="header">
+    <div class="logo">
+        <img src="{{ url_for('static', filename='img/logo-mec.svg') }}" alt="Московский экспортный центр">
+    </div>
+    <div class="title">AI Auditor документации</div>
+</header>
+
+<main class="container">
+    <section class="intro">
+        <h1>Проверка документов</h1>
+        <p>Проверка идёт в фоне. Страницу можно не обновлять, статус меняется сам.</p>
+    </section>
+
+    <section class="card">
+        <h2>Статус</h2>
+        <p class="status-line">
+            <span id="spinner" class="spinner"></span>
+            <span id="status">Запуск...</span>
+        </p>
+
+        <div id="error" class="alert hidden"></div>
+
+        <div id="buttons" class="hidden">
+            <a class="btn" href="url_for('webstart.report_page', check_id=check_id">Открыть отчет</a>
+        </div>
+    </section>
+</main>
+
+<script>
+function updateStatus() {
+    fetch("/status/{{ check_id }}")
+        .then(function (response) { return response.json(); })
+        .then(function (status) {
+            document.getElementById("status").textContent = status.stage;
+
+            if (status.error) {
+                // Показываем ошибку и прекращаем опрос
+                document.getElementById("error").textContent = status.error;
+                document.getElementById("error").classList.remove("hidden");
+                document.getElementById("spinner").classList.add("hidden");
+                document.getElementById("buttons").classList.remove("hidden");
+                return;
+            }
+
+            if (status.done) {
+                // Проверка закончилась, показываем кнопку
+                document.getElementById("spinner").classList.add("hidden");
+                document.getElementById("buttons").classList.remove("hidden");
+                window.location.href = "/report/{{ check_id }}";
+                return;
+            }
+
+            // Спрашиваем снова через 2 секунды
+            setTimeout(updateStatus, 2000);
+        });
+}
+updateStatus();
+</script>
+</body>
+</html>

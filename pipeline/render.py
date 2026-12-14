@@ -20,3 +20,5 @@ def render_pdf_pages(pdf_path, pages_dir, dpi=150):
         saved_paths.append(f"pages/{image_name}")
 
     return saved_paths
+
+

@@ -6,3 +6,5 @@ data/uploads/*
 !/data/uploads/.gitkeep
 .vscode/
 .idea/
+samples/
+/pipeline/test_llm.py
