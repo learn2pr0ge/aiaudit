@@ -225,3 +225,41 @@ input[type="file"]::file-selector-button:hover { background: var(--violet); }
     gap: 1rem;
     margin-bottom: 1.5rem;
 }
+
+/* Фильтры над таблицей */
+.filters {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: .75rem;
+    margin-bottom: 1rem;
+}
+.filters select {
+    padding: .5rem .8rem;
+    background: var(--bg-dark);
+    color: var(--white);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    font: inherit;
+}
+.check-label { display: flex; align-items: center; gap: .4rem; }
+.btn-small { padding: .5rem 1.2rem; }
+
+/* Карточка замечания */
+.finding-title { margin: .25rem 0 1rem; font-size: 1.5rem; }
+.llm-reason {
+    margin-top: 1rem;
+    padding: .9rem 1.2rem;
+    border-left: 3px solid var(--violet);
+    background: var(--bg-dark);
+    border-radius: var(--radius-sm);
+}
+.page-image {
+    width: 100%;
+    border-radius: var(--radius-sm);
+    background: white;
+}
+.btn-outline {
+    background: transparent;
+    border: 1px solid var(--violet);
+}

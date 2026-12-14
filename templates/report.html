@@ -31,9 +31,36 @@
             <div><span class="big">{{ counts.manual }}</span><span class="muted">проверить вручную</span></div>
         </section>
 
-        <section class="card">
+                <section class="card">
             <h2>Замечания</h2>
-            {% if findings %}
+
+            <form class="filters" method="get">
+                <select name="category">
+                    <option value="">Все категории</option>
+                    {% for category in categories %}
+                        <option value="{{ category }}" {% if category == selected_category %}selected{% endif %}>{{ category }}</option>
+                    {% endfor %}
+                </select>
+
+                <select name="severity">
+                    <option value="">Любая важность</option>
+                    <option value="high" {% if selected_severity == "high" %}selected{% endif %}>высокая</option>
+                    <option value="medium" {% if selected_severity == "medium" %}selected{% endif %}>средняя</option>
+                    <option value="low" {% if selected_severity == "low" %}selected{% endif %}>низкая</option>
+                </select>
+
+                <label class="check-label">
+                    <input type="checkbox" name="manual" value="1" {% if only_manual %}checked{% endif %}>
+                    только «проверить вручную»
+                </label>
+
+                <button type="submit" class="btn btn-small">Показать</button>
+                <a href="{{ url_for('webstart.report_page', check_id=check_id) }}">сбросить</a>
+            </form>
+
+            <p class="muted">Показано {{ shown_findings|length }} из {{ findings|length }}</p>
+
+            {% if shown_findings %}
                 <table class="findings">
                     <thead>
                     <tr>
@@ -45,19 +72,23 @@
                     </tr>
                     </thead>
                     <tbody>
-                    {% for finding in findings %}
+                    {% for finding in shown_findings %}
                         <tr>
-                            <td>{{ finding.id or loop.index }}</td>
+                            <td>{{ finding.id }}</td>
                             <td>{{ finding.category }}</td>
                             <td>
-                                <b>{{ finding.title }}</b>
+                                <b><a href="{{ url_for('webstart.finding_page', check_id=check_id, finding_id=finding.id) }}">{{ finding.title }}</a></b>
+                                {% set verdict = feedback.get(finding.id|string) %}
+                                {% if verdict %}
+                                    <span class="tag">{% if verdict.verdict == "confirmed" %}подтверждено{% else %}ложное{% endif %}</span>
+                                {% endif %}
                                 <div class="muted">{{ finding.explanation }}</div>
                                 {% if finding.manual_review %}
                                     <span class="tag">проверить вручную</span>
                                 {% endif %}
                             </td>
                             <td><span class="sev-{{ finding.severity }}">{{ finding.severity }}</span></td>
-                           <td>
+                            <td>
                                 {% for source in finding.sources %}
                                     <div>
                                         {{ source.doc }}, стр. {{ source.page }}
@@ -78,8 +109,12 @@
             {% endif %}
         </section>
     {% endif %}
-    <div class="actions">
+        <div class="actions">
         <a class="btn" href="{{ url_for('webstart.start_page') }}">На главную</a>
+        {% if counts is not none %}
+            <a class="btn" href="{{ url_for('webstart.export_csv', check_id=check_id) }}">Скачать CSV</a>
+            <a class="btn" href="{{ url_for('webstart.export_json', check_id=check_id) }}">Скачать JSON</a>
+        {% endif %}
     </div>
 </main>
 </body>
