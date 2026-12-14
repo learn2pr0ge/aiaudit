@@ -1,0 +1,315 @@
+"""
+Смысловые проверки: эмбеддинги bge-m3 + LLM
+Тут tz_coverage: каждый пункт ТЗ раскрыт в содержательном отчете
+"""
+
+import json
+import numpy as np
+import requests
+from sentence_transformers import SentenceTransformer
+
+from pipeline.llm import ask_llm
+
+TOP_BLOCKS = 5
+SIMIL_THRESHOLD = 0.5
+REPORT_KINDS = ["text", "scan_ocr", "image_ocr"]
+
+COVERAGE_PROMPT = """ Ты проверяешь отчет подрядчика по договору. Тебе дают пункт технического задания и несколько фрагментов отчета. Определи, подтверждает ли отчет, что работа по пункту выполнена.
+
+covered:
+
+- yes -- работа описана и есть результат: цифры, даты, скриншоты, ссылки
+- partial - пункт упомянут, но результата нет или сделана только часть
+- no -- во фрагментах нет ничего про этот пункт.
+
+В evidence укажи id фрагментов, на которые опираешься.
+reason -- одно-два предложения по-русский, почему такой ответ.
+
+Отчёт составлен за один месяц. Не требуй объёмов и сроков за весь договор
+(например, 140 рассылок, 8 месяцев, 2 формы) — их выполняют за всё время договора.
+yes — если в отчёте описана работа по этому пункту в отчётном месяце.
+
+Оглавление, перечень услуг и названия пунктов — это не подтверждение.
+yes или partial ставь, только если есть раздел с описанием сделанной работы
+(что сделано, результат, скриншоты, цифры). Если пункт только назван — ответ no.
+
+claimed_done — true, если отчёт прямо заявляет, что работу по этому пункту сделали
+в отчётном месяце: статус «Готово», «выполнено», «разработал», «провёл».
+Если пункт только упоминается или на него ссылаются («на основании шаблона»,
+перечень услуг, оглавление) — false
+
+"""
+
+COVERAGE_FORMAT = {
+    "type": "json_schema",
+    "json_schema": {
+        "name": "coverage",
+        "schema": {
+            "type": "object",
+            "properties": {
+                "covered": {"type": "string", "enum": ["yes", "partial", "no"]},
+                "evidence": {"type": "array", "items": {"type": "string"}},
+                "reason": {"type": "string"},
+                "claimed_done": {"type": "boolean"},
+            },
+            "required": ["covered", "evidence", "reason", "claimed_done"],
+        }
+    }
+}
+
+# функция загрузки модели эмбедингов
+emb_model = None
+
+def get_embedding_model():
+    global emb_model
+    if emb_model is None:
+        emb_model = SentenceTransformer('BAAI/bge-m3')
+    return emb_model
+
+# функия выбора блоков для содержательного отчета
+
+def get_report_blocks(blocks):
+    report_blocks = []
+    for block in blocks:
+        if block["doc_type"] != "content_report":
+            continue
+        if block["kind"] not in REPORT_KINDS:
+            continue
+        if len(block.get("text", "").strip()) < 30:
+            continue
+        if "СОДЕРЖАНИЕ" in block["text"][:200].upper():
+            continue
+        report_blocks.append(block)
+    return report_blocks
+
+# функция поиска одинаковых блоков по векторному растоянию
+
+def find_similar_blocks(item_text, report_blocks, report_vectors):
+    model = get_embedding_model()
+    item_vector = model.encode(item_text, normalize_embeddings=True)
+
+    # считает косинусную близость
+
+    scores = np.dot(report_vectors, item_vector)
+    sort_index = np.argsort(scores)[::-1]
+
+    similar_blocks = []
+    for index in sort_index[:TOP_BLOCKS]:
+        similar_blocks.append((report_blocks[index], float(scores[index])))
+    return similar_blocks
+
+# функция запроса к LLM
+
+def ask_coverage(tz_item, similar_blocks):
+    # формируем user prompt
+    user_prompt = "Пункт ТЗ " + tz_item["num"] + ". " + tz_item["title"] + "\n"
+    user_prompt = user_prompt + tz_item["text"][:1500] + "\n\Фрагменты отчета:\n"
+    for block, score in similar_blocks:
+        user_prompt = user_prompt + "\n[" + block["id"] + "] " + block["text"][:3000] + "\n"
+    try:
+        answer = ask_llm(COVERAGE_PROMPT, user_prompt, COVERAGE_FORMAT)
+        return json.loads(answer)
+    except (requests.exceptions.ConnectionError, requests.exceptions.Timeout, ValueError, KeyError) as error:
+        # если LLM недоступна далее решаем только по эмбеддингам
+        print("tz_coverage: LLM не ответила", error)
+        return None
+
+# функция формирования блока
+def make_source(block):
+    return {
+        "src": block["id"],
+        "doc": block["doc"],
+        "page": block["page"],
+        "quote": block.get("text", "")[:150]
+        }
+
+# функция вывода нахождений
+
+def make_findings(tz_item, covered, reason, confidence, source_blocks, llm_reason):
+    if covered == "partial":
+        title = "Пункт ТЗ " + tz_item["num"] + " подтвержден в отчете частично"
+    else:
+        title = "Пункт ТЗ " + tz_item["num"] + " не подтвержден в отчете "
+
+    sources = []
+
+    for block in source_blocks:
+        sources.append(make_source(block))
+
+    return {
+        "check": "tz_coverage",
+        "category": "Покрытие ТЗ",
+        "title": title,
+        "explanation": "<<" + tz_item["title"] + ">>: " + reason,
+        "severity": "medium",
+        "confidence": confidence,
+        "manual_review": True,
+        "sources": sources,
+        "llm_reason": llm_reason
+    }
+
+# функция поиска блоков заголовков
+
+def find_heading_blocks(tz_item, report_blocks):
+    title_words = tz_item["title"].lower().split()
+    title_start = " ".join(title_words[:2])
+    found_blocks = []
+    for block in report_blocks:
+        clean_text = " ".join(block["text"].lower().split())
+        if tz_item["num"] in clean_text and title_start in clean_text:
+            found_blocks.append(block)
+    return found_blocks
+
+# функция нормализации
+
+def normalize(text):
+    return " ".join(text.lower().split())
+
+# поиск строки акта по названию
+
+def find_act_number(tz_item, entities):
+    title = normalize(tz_item["title"])
+    for act_row in entities.get("act_rows", []):
+        if normalize(act_row["name"]) == title:
+            return act_row["num"]
+    return None
+
+# функция проверки факта по строке акта
+
+def is_claimed_in_act(tz_item, entities):
+    act_number = find_act_number(tz_item, entities)
+    if act_number is None:
+        return False
+    for act_row in entities.get("act_rows", []):
+        row_number = act_row["num"]
+        if row_number != act_number and not row_number.startswith(act_number + "."):
+            continue
+        fact = act_row.get("fact") or {}
+        if fact.get("qty"):
+            return True
+    return False
+
+
+# основная функция tz_coverage
+
+def tz_coverage(entities, blocks):
+    findings = []
+    tz_items = entities.get("tz_items", [])
+    report_blocks = get_report_blocks(blocks)
+    if not tz_items or not report_blocks:
+        print("tz_coverage: нет пунктов ТЗ или содержательного отчета, пропускаем")
+        return findings
+    # словарь id -> блок чтобы по id из ответа LLM найти страницу и текст
+
+    block_by_id = {}
+    for block in blocks:
+        block_by_id[block["id"]] = block
+
+    # эмбеддинги отчета считает один раз на все пункты ТЗ
+
+    report_texts = []
+    for block in report_blocks:
+        report_texts.append(block["text"])
+    report_vectors = get_embedding_model().encode(report_texts, normalize_embeddings=True)
+
+    for tz_item in tz_items:
+        item_text = tz_item["title"] + ". " + tz_item["text"]
+        heading_blocks = find_heading_blocks(tz_item, report_blocks)
+        similar_blocks = find_similar_blocks(tz_item["title"], report_blocks, report_vectors)
+
+        canditate_blocks = []
+        for block in heading_blocks:
+            canditate_blocks.append((block, 1.0))
+        for block, score in similar_blocks:
+            if block not in heading_blocks:
+                canditate_blocks.append((block, score))
+        canditate_blocks = canditate_blocks[:TOP_BLOCKS]
+
+
+        tz_block = block_by_id.get(tz_item["src"])
+
+        llm_answer = ask_coverage(tz_item, canditate_blocks)
+        # если llm не отвечает
+        if llm_answer is None:
+            # без LLM замечание если в отчете нет раздела с заголовком пункта
+            if not is_claimed_in_act(tz_item, entities) or len(heading_blocks) > 0:
+                continue
+            covered = "no"
+            reason = "в отчете нат раздела" + tz_item["num"] + " (проверенно без LLM)"
+            confidence = 0.6
+            evidence_blocks = []
+
+        else:
+            covered = llm_answer["covered"]
+            has_heading = len(heading_blocks) > 0
+            claimed_in_act = is_claimed_in_act(tz_item, entities)
+            if claimed_in_act:
+                if has_heading and covered != "no":
+                    continue
+                if not has_heading and covered == "yes":
+                    continue
+            else:
+                # if covered != "partial" or has_heading:
+                if not llm_answer["claimed_done"] or has_heading:
+                    continue
+
+
+            # # раздел есть и модель не против
+            # if has_heading and covered != "no":
+            #     continue
+            # # заголовка нет но модель нашла описание работы - скорее ocr испортил заголовок
+            # if not has_heading and covered == "yes":
+            #     continue
+            reason = llm_answer["reason"]
+            if not has_heading:
+                covered = "no"
+                reason = "в отчете нет раздела " + tz_item["num"] + ". " + ", хотя работа упомянута как выполненная"
+            else:
+                reason = "раздел есть, но работа по пункту не описана"
+            llm_reason = llm_answer["reason"]
+            confidence = 0.8
+
+            evidence_blocks = []
+            for block_id in llm_answer["evidence"]:
+                if block_id in block_by_id:
+                    evidence_blocks.append(block_by_id[block_id])
+
+    # первым источником ставим сам пункт ТЗ в договоре
+
+        source_blocks = []
+        if tz_block is not None:
+            source_blocks.append(tz_block)
+        for block in evidence_blocks:
+            source_blocks.append(block)
+
+        if not source_blocks:
+            continue
+        findings.append(make_findings(tz_item, covered, reason, confidence, source_blocks, llm_reason))
+
+    return findings
+
+# # проверка руками: python -m pipeline.checks.semantic data/uploads/<check_id>
+if __name__ == "__main__":
+    import sys
+
+    check_folder = sys.argv[1]
+    with open(check_folder + "/entities.json", encoding="utf-8") as entities_file:
+        entities = json.load(entities_file)
+    with open(check_folder + "/blocks.json", encoding="utf-8") as blocks_file:
+        blocks = json.load(blocks_file)
+
+
+
+    result = tz_coverage(entities, blocks)
+    print(json.dumps(result, ensure_ascii=False, indent=2))
+    print("Замечаний:", len(result))
+    with open(check_folder + "/findings.json", "w", encoding="utf-8") as findings_file:
+        json.dump(result, findings_file, ensure_ascii=False, indent=2)
+
+
+
+
+
+
+
+

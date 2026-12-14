@@ -1,0 +1,121 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Отчёт проверки - AI Auditor</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
+</head>
+<body>
+<header class="header">
+    <div class="logo">
+        <img src="{{ url_for('static', filename='img/logo-mec.svg') }}" alt="Московский экспортный центр">
+    </div>
+    <div class="title">AI Auditor документации</div>
+</header>
+
+<main class="container wide">
+    <section class="intro">
+        <h1>Результаты проверки</h1>
+        <p>Замечания найдены автоматически. Пункты с отметкой «проверить вручную» нужно посмотреть глазами.</p>
+    </section>
+
+    {% if counts is none %}
+        <div class="alert">Отчет ещё не готов. Дождитесь окончания проверки.</div>
+    {% else %}
+        <section class="card summary">
+            <div><span class="big">{{ findings|length }}</span><span class="muted">всего</span></div>
+            <div><span class="big sev-high">{{ counts.high }}</span><span class="muted">высокая</span></div>
+            <div><span class="big sev-medium">{{ counts.medium }}</span><span class="muted">средняя</span></div>
+            <div><span class="big sev-low">{{ counts.low }}</span><span class="muted">низкая</span></div>
+            <div><span class="big">{{ counts.manual }}</span><span class="muted">проверить вручную</span></div>
+        </section>
+
+                <section class="card">
+            <h2>Замечания</h2>
+
+            <form class="filters" method="get">
+                <select name="category">
+                    <option value="">Все категории</option>
+                    {% for category in categories %}
+                        <option value="{{ category }}" {% if category == selected_category %}selected{% endif %}>{{ category }}</option>
+                    {% endfor %}
+                </select>
+
+                <select name="severity">
+                    <option value="">Любая важность</option>
+                    <option value="high" {% if selected_severity == "high" %}selected{% endif %}>высокая</option>
+                    <option value="medium" {% if selected_severity == "medium" %}selected{% endif %}>средняя</option>
+                    <option value="low" {% if selected_severity == "low" %}selected{% endif %}>низкая</option>
+                </select>
+
+                <label class="check-label">
+                    <input type="checkbox" name="manual" value="1" {% if only_manual %}checked{% endif %}>
+                    только «проверить вручную»
+                </label>
+
+                <button type="submit" class="btn btn-small">Показать</button>
+                <a href="{{ url_for('webstart.report_page', check_id=check_id) }}">сбросить</a>
+            </form>
+
+            <p class="muted">Показано {{ shown_findings|length }} из {{ findings|length }}</p>
+
+            {% if shown_findings %}
+                <table class="findings">
+                    <thead>
+                    <tr>
+                        <th>№</th>
+                        <th>Категория</th>
+                        <th>Замечание</th>
+                        <th>Важность</th>
+                        <th>Где</th>
+                    </tr>
+                    </thead>
+                    <tbody>
+                    {% for finding in shown_findings %}
+                        <tr>
+                            <td>{{ finding.id }}</td>
+                            <td>{{ finding.category }}</td>
+                            <td>
+                                <b><a href="{{ url_for('webstart.finding_page', check_id=check_id, finding_id=finding.id) }}">{{ finding.title }}</a></b>
+                                {% set verdict = feedback.get(finding.id|string) %}
+                                {% if verdict %}
+                                    <span class="tag">{% if verdict.verdict == "confirmed" %}подтверждено{% else %}ложное{% endif %}</span>
+                                {% endif %}
+                                <div class="muted">{{ finding.explanation }}</div>
+                                {% if finding.manual_review %}
+                                    <span class="tag">проверить вручную</span>
+                                {% endif %}
+                            </td>
+                            <td><span class="sev-{{ finding.severity }}">{{ finding.severity }}</span></td>
+                            <td>
+                                {% for source in finding.sources %}
+                                    <div>
+                                        {{ source.doc }}, стр. {{ source.page }}
+                                        <a href="{{ url_for('webstart.page_image', check_id=check_id, doc=source.doc, page=source.page, hl=source.hl) }}"
+                                           target="_blank">показать</a>
+                                    </div>
+                                    {% if source.quote %}
+                                        <div class="muted">«{{ source.quote }}»</div>
+                                    {% endif %}
+                                {% endfor %}
+                            </td>
+                        </tr>
+                    {% endfor %}
+                    </tbody>
+                </table>
+            {% else %}
+                <p class="muted">Замечаний нет.</p>
+            {% endif %}
+        </section>
+    {% endif %}
+        <div class="actions">
+        <a class="btn" href="{{ url_for('webstart.start_page') }}">На главную</a>
+        {% if counts is not none %}
+            <a class="btn" href="{{ url_for('webstart.export_csv', check_id=check_id) }}">Скачать CSV</a>
+            <a class="btn" href="{{ url_for('webstart.export_json', check_id=check_id) }}">Скачать JSON</a>
+        {% endif %}
+    </div>
+</main>
+</body>
+</html>
