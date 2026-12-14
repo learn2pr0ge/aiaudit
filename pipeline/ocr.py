@@ -1,15 +1,9 @@
 # Модуль переводит изображение в оттенки серого, при необходимости увеличивает мелкий шрифт,
 # увеличивает контраст и передает в Tesseract, после чего мы получаем готовый текст для дальнейших проверок
 import io
-from pathlib import Path
 
 import pytesseract
 from PIL import Image, ImageOps
-
-# Если tesseract не прописан в PATH, находим его в стандартной папке установки Windows
-_DEFAULT_TESSERACT_WIN = Path(r"C:\Program Files\Tesseract-OCR\tesseract.exe")
-if _DEFAULT_TESSERACT_WIN.exists():
-    pytesseract.pytesseract.tesseract_cmd = str(_DEFAULT_TESSERACT_WIN)
 
 
 def prepare_image_for_ocr(image):
