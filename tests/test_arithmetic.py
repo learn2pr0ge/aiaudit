@@ -348,6 +348,118 @@ assert findings[0]["title"] == "Ошибка фактического итога
 
 print("Проверка отсутствующего источника строки пройдена")
 
+# Проверяем фактический итог акта с пустыми строками
+fact_entities = {
+    "act_rows": [
+        {
+            "fact": {
+                "qty": 2,
+                "price": 50000.0,
+                "sum": 100000.0
+            },
+            "src": "act:2:t0"
+        },
+        {
+            "fact": {
+                "qty": None,
+                "price": None,
+                "sum": None
+            },
+            "src": "act:2:t0"
+        }
+    ],
+    "act_totals": {
+        "fact": 100000.0,
+        "unconfirmed": 0.0,
+        "src": "act:2:t0"
+    }
+}
+
+fact_row = fact_entities["act_rows"][1]
+fact_totals = fact_entities["act_totals"]
+
+
+# Пустая строка не мешает проверять итог
+assert len(arith_total(fact_entities, act_blocks)) == 0
+
+fact_totals["fact"] = 110000.0
+
+findings = arith_total(fact_entities, act_blocks)
+
+assert len(findings) == 1
+assert findings[0]["title"] == "Ошибка фактической итоговой суммы акта"
+
+print("Проверка полностью пустой строки пройдена")
+
+
+# При частично заполненной строке итог не проверяем
+fact_row["fact"]["qty"] = 1
+
+assert len(arith_total(fact_entities, act_blocks)) == 0
+
+fact_row["fact"]["qty"] = None
+
+print("Проверка частично заполненной строки пройдена")
+
+
+# Учитываем неподтверждённые расходы
+fact_totals["unconfirmed"] = 20000.0
+fact_totals["fact"] = 80000.0
+
+assert len(arith_total(fact_entities, act_blocks)) == 0
+
+print("Проверка корректного итога с неподтверждёнными расходами пройдена")
+
+
+# Проверяем ошибку после вычитания расходов
+fact_totals["fact"] = 90000.0
+
+findings = arith_total(fact_entities, act_blocks)
+
+assert len(findings) == 1
+assert findings[0]["check"] == "arith_total"
+assert "10000.00" in findings[0]["explanation"]
+
+print("Проверка неверного итога с неподтверждёнными расходами пройдена")
+
+
+# При нулевых расходах проверяем обычный итог
+fact_totals["unconfirmed"] = 0.0
+fact_totals["fact"] = 100000.0
+
+assert len(arith_total(fact_entities, act_blocks)) == 0
+
+fact_totals["fact"] = 110000.0
+
+assert len(arith_total(fact_entities, act_blocks)) == 1
+
+print("Проверка нулевых неподтверждённых расходов пройдена")
+
+
+# Проверяем отсутствующее значение расходов
+fact_totals["unconfirmed"] = None
+fact_totals["fact"] = 100000.0
+
+assert len(arith_total(fact_entities, act_blocks)) == 0
+
+fact_totals["fact"] = 110000.0
+
+assert len(arith_total(fact_entities, act_blocks)) == 1
+
+print("Проверка отсутствующих неподтверждённых расходов пройдена")
+
+
+# Без заполненных фактических строк итог не проверяем
+fact_entities["act_rows"][0]["fact"] = {
+    "qty": None,
+    "price": None,
+    "sum": None
+}
+
+assert len(arith_total(fact_entities, act_blocks)) == 0
+
+print("Проверка полностью пустого факта пройдена")
+
 primary_entities = {
     "fin_rows": [
         {

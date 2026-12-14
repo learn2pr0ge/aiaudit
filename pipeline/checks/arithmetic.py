@@ -130,11 +130,11 @@ def arith_row(entities, blocks):
     return findings
 
 def calculate_total(rows, field_name, section=None):
-    # Пустая таблица не позволяет проверить итог
     if not rows:
         return None
 
     calculated_total = 0.0
+    filled_rows = 0
 
     for row in rows:
         values = row
@@ -144,11 +144,25 @@ def calculate_total(rows, field_name, section=None):
 
         amount = values.get(field_name)
 
-        # Неполные данные могут привести к ложному замечанию
+        # Полностью пустые фактические позиции пропускаем
+        if section == "fact" and field_name == "sum":
+            if (
+                values.get("qty") is None
+                and values.get("price") is None
+                and amount is None
+            ):
+                continue
+
+        # Частично извлечённые данные не позволяют проверить итог
         if amount is None:
             return None
 
         calculated_total += amount
+        filled_rows += 1
+
+    # Без заполненных строк итог проверить невозможно
+    if filled_rows == 0:
+        return None
 
     return calculated_total
 
@@ -176,6 +190,13 @@ def check_total(rows, field_name, totals, total_field,
             "отсутствует итоговая сумма"
         )
         return None
+    
+    # Фактический итог акта учитывает неподтверждённые расходы
+    if section == "fact" and total_field == "fact":
+        unconfirmed = totals.get("unconfirmed")
+
+        if unconfirmed is not None:
+            calculated_total -= unconfirmed
 
     difference = abs(calculated_total - actual_total)
 
