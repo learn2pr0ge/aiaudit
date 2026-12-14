@@ -2,9 +2,9 @@
 Основной файл роутингов Flask
 """
 from pathlib import Path
-from flask import Blueprint, request, render_template, flash, redirect, url_for, session, abort
+from flask import Blueprint, request, render_template, flash, redirect, url_for, session, abort, jsonify
 from src.storage import create_check_id, get_pdf_info, save_files, create_meta, load_meta, get_all_checks
-from pipeline.parse import parse_check
+from src.runner import start_pipeline, read_status
 
 webstart = Blueprint("webstart", __name__)
 DOC_TYPES = ["contract", "act", "invoice", "content_report", "fin_report"]
@@ -66,11 +66,19 @@ def check_page(check_id):
         abort(404)
     return render_template("check.html", meta=meta, doc_names=DOC_NAMES)
 
+# роут запуска проверки
 @webstart.route("/check/<check_id>/run", methods=["GET"])
 def run_page(check_id):
     meta_dir = Path('data/uploads/' + check_id)
-    parse_check(meta_dir)
-    return render_template("success_run.html")
+    start_pipeline(meta_dir)
+    return render_template("success_run.html", check_id=check_id)
+
+# роут проверки статуса
+
+@webstart.route("/status/<check_id>", methods=["GET"])
+def status_page(check_id):
+    meta_dir = Path('data/uploads/' + check_id)
+    return jsonify(read_status(meta_dir))
 
 
 
