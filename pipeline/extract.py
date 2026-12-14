@@ -1,0 +1,233 @@
+import json
+import re
+import sys
+from pathlib import Path
+
+from pipeline.regex_utils import (
+    extract_all_dates,
+    extract_contract_header,
+    extract_counts_mentions,
+    extract_invoice_info,
+    extract_numbered_headings,
+    extract_period_range,
+    parse_iso_date,
+    parse_number,
+)
+from pipeline.tables import (
+    parse_act_tables,
+    parse_calculation_tables,
+    parse_fin_tables,
+)
+from pipeline.tz import extract_tz_items
+
+
+# извлекаем фактический период оказания услуг из текста акта
+def extract_act_period(blocks):
+    for block in blocks:
+        if block.get("doc_type") != "act" or block.get("kind") != "text":
+            continue
+        block_text = block.get("text", "")
+        if "оказаны услуги за период" in block_text.lower():
+            date_from, date_to = extract_period_range(block_text)
+            if date_from and date_to:
+                return {"from": date_from, "to": date_to, "src": block["id"]}
+
+    return {"from": None, "to": None, "src": None}
+
+
+# определяем тип первичного документа по ключевым словам на странице
+def detect_primary_doc_type(lower_text):
+    if "табель" in lower_text and "учета рабочего времени" in lower_text:
+        return "timesheet"
+    if "бухгалтерская справка" in lower_text:
+        return "accounting_note"
+    if "платежное поручение" in lower_text or "платёжное поручение" in lower_text:
+        return "payment_order"
+    if "счет-фактура" in lower_text or "счёт-фактура" in lower_text:
+        return "vat_invoice"
+    if "универсальный передаточный" in lower_text or "упд" in lower_text:
+        return "upd"
+    if (
+        "счет на оплату" in lower_text
+        or "счёт на оплату" in lower_text
+        or "счет-оферта" in lower_text
+    ):
+        return "invoice"
+    if "акт" in lower_text and (
+        "сдачи-приемки" in lower_text or "оказанных услуг" in lower_text
+    ):
+        return "act"
+    return "other"
+
+
+# ищем номер первичного документа строго после знака №, чтобы не цеплять обрывки слов
+def extract_primary_doc_number(page_text):
+    num_match = re.search(
+        r"(?:Счет-фактура|Счёт-фактура|Счет-оферта|Счет\s+на\s+оплату|Счёт\s+на\s+оплату|Счет|Счёт|Акт|Платежное\s+поручение|Платёжное\s+поручение|П/П|Табель|Бухгалтерская\s+справка)[^\n№]{0,30}№\s*([А-ЯA-Z0-9][А-ЯA-Z0-9\-/]*)",
+        page_text,
+        flags=re.IGNORECASE,
+    )
+    if num_match:
+        return num_match.group(1).strip()
+    return None
+
+
+# извлекаем период из первичного документа и ставим даты по возрастанию
+def extract_primary_doc_period(page_text):
+    date_from, date_to = extract_period_range(page_text)
+    if date_from and date_to:
+        return sorted([date_from, date_to])
+
+    pair_match = re.search(
+        r"\b(\d{2}\.\d{2}\.\d{4})\s*[-–]?\s*(\d{2}\.\d{2}\.\d{4})\b",
+        page_text,
+    )
+    if pair_match:
+        first_date = parse_iso_date(pair_match.group(1))
+        second_date = parse_iso_date(pair_match.group(2))
+        if first_date and second_date:
+            return sorted([first_date, second_date])
+
+    return []
+
+
+# собираем реквизиты первичных документов со страниц 3+ финансового отчета
+def extract_primary_docs(blocks):
+    blocks_by_page: dict[int, list[dict]] = {}
+    for block in blocks:
+        if block.get("doc_type") == "fin_report" and block.get("page", 1) >= 3:
+            page_num = block["page"]
+            if page_num not in blocks_by_page:
+                blocks_by_page[page_num] = []
+            blocks_by_page[page_num].append(block)
+
+    primary_docs = []
+    for page_num in sorted(blocks_by_page.keys()):
+        page_blocks = blocks_by_page[page_num]
+        text_parts = []
+        for block in page_blocks:
+            block_text = block.get("text", "")
+            if block_text:
+                text_parts.append(block_text)
+
+        full_text = "\n".join(text_parts)
+        lower_text = full_text.lower()
+        first_src = page_blocks[0]["id"]
+
+        doc_type = detect_primary_doc_type(lower_text)
+        doc_number = extract_primary_doc_number(full_text)
+        period_list = extract_primary_doc_period(full_text)
+
+        doc_date = None
+        date_match = re.search(
+            r"(?:Дата(?:\s+составления)?\s*:?\s*|от\s+)([«\"']?\d{1,2}[»\"']?(?:\.\d{2}\.\d{4}|\s+[А-Яа-яЁё]+\s+\d{4}))",
+            full_text,
+            flags=re.IGNORECASE,
+        )
+        if date_match:
+            doc_date = parse_iso_date(date_match.group(1))
+
+        doc_sum = None
+        sum_match = re.search(
+            r"(?:Сумма|Итого|принята\s+сумма\s+в\s+размере)\s*:?\s*([\d\s]+[.,\-]\d{2})",
+            full_text,
+            flags=re.IGNORECASE,
+        )
+        if sum_match:
+            doc_sum = parse_number(sum_match.group(1))
+
+        primary_docs.append(
+            {
+                "type": doc_type,
+                "number": doc_number,
+                "date": doc_date,
+                "period": period_list,
+                "sum": doc_sum,
+                "page": page_num,
+                "src": first_src,
+            }
+        )
+
+    return primary_docs
+
+
+# извлекаем заголовки разделов, все даты и счетчики рассылок из содержательного отчета
+def extract_content_report_data(blocks):
+    headings = []
+    all_dates = []
+    all_counts = []
+
+    for block in blocks:
+        if block.get("doc_type") != "content_report":
+            continue
+        block_text = block.get("text", "")
+        page_num = block.get("page", 1)
+        block_src = block["id"]
+
+        found_dates = extract_all_dates(block_text, page_num, block_src)
+        all_dates.extend(found_dates)
+
+        found_counts = extract_counts_mentions(block_text)
+        for count_item in found_counts:
+            count_item["page"] = page_num
+            count_item["src"] = block_src
+            all_counts.append(count_item)
+
+        found_headings = extract_numbered_headings(block_text)
+        for heading_item in found_headings:
+            if len(heading_item["title"]) < 140:
+                headings.append(
+                    {
+                        "num": heading_item["num"],
+                        "title": heading_item["title"],
+                        "page": page_num,
+                        "src": block_src,
+                    }
+                )
+
+    return headings, all_dates, all_counts
+
+
+# собираем все извлеченные факты в единый entities.json
+def extract_check(check_dir):
+    blocks_path = check_dir / "blocks.json"
+    blocks_raw = blocks_path.read_text(encoding="utf-8")
+    blocks = json.loads(blocks_raw)
+
+    contract_info = extract_contract_header(blocks)
+    period_info = extract_act_period(blocks)
+    tz_items = extract_tz_items(blocks)
+    calc_rows, calc_total = parse_calculation_tables(blocks)
+    act_rows, act_totals = parse_act_tables(blocks)
+    invoice_info = extract_invoice_info(blocks)
+    fin_rows, fin_totals = parse_fin_tables(blocks)
+    primary_docs = extract_primary_docs(blocks)
+    report_headings, report_dates, report_counts = extract_content_report_data(blocks)
+
+    entities = {
+        "contract": contract_info,
+        "period": period_info,
+        "tz_items": tz_items,
+        "calc_rows": calc_rows,
+        "calc_total": calc_total,
+        "act_rows": act_rows,
+        "act_totals": act_totals,
+        "invoice": invoice_info,
+        "fin_rows": fin_rows,
+        "fin_totals": fin_totals,
+        "primary_docs": primary_docs,
+        "report_headings": report_headings,
+        "dates": report_dates,
+        "report_counts": report_counts,
+    }
+
+    entities_path = check_dir / "entities.json"
+    entities_json = json.dumps(entities, ensure_ascii=False, indent=2)
+    entities_path.write_text(entities_json, encoding="utf-8")
+    return entities_path
+
+
+if __name__ == "__main__":
+    upload_folder = Path(sys.argv[1])
+    result_path = extract_check(upload_folder)
+    print(f"Сущности сохранены в {result_path}")
