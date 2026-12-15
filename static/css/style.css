@@ -263,3 +263,9 @@ input[type="file"]::file-selector-button:hover { background: var(--violet); }
     background: transparent;
     border: 1px solid var(--violet);
 }
+
+/* Полоска слева по важности */
+.row-high td:first-child { border-left: 4px solid var(--red); }
+.row-medium td:first-child { border-left: 4px solid hsl(40 100% 60%); }
+.row-low td:first-child { border-left: 4px solid var(--gray); }
+
