@@ -318,7 +318,7 @@ def export_csv(check_id):
 
 # роут сохранения ответа
 
-@webstart.route("/report/<check_id>/finding/<int:finding_id>", methods=["GET"])
+@webstart.route("/report/<check_id>/finding/<finding_id>", methods=["GET"])
 def finding_page(check_id, finding_id):
     meta_dir = Path('data/uploads/' + check_id)
     findings = load_findings(meta_dir)
@@ -340,7 +340,7 @@ def finding_page(check_id, finding_id):
 
 # роут сохранения фидбека
 
-@webstart.route("/report/<check_id>/finding/<int:finding_id>/feedback", methods=["POST"])
+@webstart.route("/report/<check_id>/finding/<finding_id>/feedback", methods=["POST"])
 def save_feedback(check_id, finding_id):
     meta_dir = Path('data/uploads/' + check_id)
     feedback = load_feedback(meta_dir)

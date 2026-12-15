@@ -5,6 +5,8 @@ from pathlib import Path
 import threading
 
 from pipeline.parse import parse_check
+from pipeline.extract import extract_check
+from pipeline.run_checks import run_checks
 
 # Функция сохранения статуса
 def save_status(meta_dir, stage, done=False, error=None):
@@ -32,6 +34,10 @@ def run_pipeline(meta_dir):
     try:
         save_status(meta_dir, 'Разбор документов')
         parse_check(meta_dir)
+        save_status(meta_dir, 'Разбор документов завершен. \n Запуск извлечения сущностей.')
+        extract_check(meta_dir)
+        save_status(meta_dir, 'Извлечение завершено. \n Запуск проверок.')
+        run_checks(meta_dir)
         save_status(meta_dir, 'Готово', done=True)
     except Exception as error:
         save_status(meta_dir, 'Ошибка', done=True, error=str(error))

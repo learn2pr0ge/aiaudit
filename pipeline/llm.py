@@ -31,7 +31,7 @@ def ask_llm(system_prompt, user_prompt, response_format=None):
             {"role": "system", "content": system_prompt},
             {"role": "user", "content": user_prompt}
         ],
-        "max_tokens": 16384,
+        "max_tokens": 2048,
         "temperature": 0,
         "chat_template_kwargs": {"enable_thinking": False}
     }
