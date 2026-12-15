@@ -2,13 +2,14 @@
 Смысловые проверки: эмбеддинги bge-m3 + LLM
 Тут tz_coverage: каждый пункт ТЗ раскрыт в содержательном отчете
 """
-
+import os
+os.environ["HF_HUB_OFFLINE"] = "1"
 import json
 import numpy as np
 import requests
 from sentence_transformers import SentenceTransformer
 
-from pipeline.llm import ask_llm
+from pipeline.llm import ask_llm, llm_available
 
 TOP_BLOCKS = 5
 SIMIL_THRESHOLD = 0.5
@@ -199,6 +200,11 @@ def tz_coverage(entities, blocks):
     if not tz_items or not report_blocks:
         print("tz_coverage: нет пунктов ТЗ или содержательного отчета, пропускаем")
         return findings
+
+    # проверяем доступность LLM один раз
+    use_llm = llm_available()
+    if not use_llm:
+        print("tz_coverage: LLM недоступна, работаем без нее")
     # словарь id -> блок чтобы по id из ответа LLM найти страницу и текст
 
     block_by_id = {}
@@ -213,7 +219,6 @@ def tz_coverage(entities, blocks):
     report_vectors = get_embedding_model().encode(report_texts, normalize_embeddings=True)
 
     for tz_item in tz_items:
-        item_text = tz_item["title"] + ". " + tz_item["text"]
         heading_blocks = find_heading_blocks(tz_item, report_blocks)
         similar_blocks = find_similar_blocks(tz_item["title"], report_blocks, report_vectors)
 
@@ -224,15 +229,18 @@ def tz_coverage(entities, blocks):
             if block not in heading_blocks:
                 canditate_blocks.append((block, score))
         canditate_blocks = canditate_blocks[:TOP_BLOCKS]
-
-
+        has_heading = len(heading_blocks) > 0
+        claimed_in_act = is_claimed_in_act(tz_item, entities)
         tz_block = block_by_id.get(tz_item["src"])
 
-        llm_answer = ask_coverage(tz_item, canditate_blocks)
+        llm_answer = None
+        llm_reason = None
+        if use_llm:
+            llm_answer = ask_coverage(tz_item, canditate_blocks)
         # если llm не отвечает
         if llm_answer is None:
             # без LLM замечание если в отчете нет раздела с заголовком пункта
-            if not is_claimed_in_act(tz_item, entities) or len(heading_blocks) > 0:
+            if not claimed_in_act or has_heading:
                 continue
             covered = "no"
             reason = "в отчете нат раздела" + tz_item["num"] + " (проверенно без LLM)"
@@ -241,8 +249,6 @@ def tz_coverage(entities, blocks):
 
         else:
             covered = llm_answer["covered"]
-            has_heading = len(heading_blocks) > 0
-            claimed_in_act = is_claimed_in_act(tz_item, entities)
             if claimed_in_act:
                 if has_heading and covered != "no":
                     continue
@@ -260,13 +266,29 @@ def tz_coverage(entities, blocks):
             # # заголовка нет но модель нашла описание работы - скорее ocr испортил заголовок
             # if not has_heading and covered == "yes":
             #     continue
-            reason = llm_answer["reason"]
-            if not has_heading:
-                covered = "no"
-                reason = "в отчете нет раздела " + tz_item["num"] + ". " + ", хотя работа упомянута как выполненная"
+            # reason = llm_answer["reason"]
+            # if not has_heading:
+            #     covered = "no"
+            #     reason = "в отчете нет раздела " + tz_item["num"] + ". " + ", хотя работа упомянута как выполненная"
+            # else:
+            #     reason = "раздел есть, но работа по пункту не описана"
+            # llm_reason = llm_answer["reason"]
+            # confidence = 0.8
+            if not claimed_in_act:
+                reason = "работа по пункту " + tz_item[
+                    "num"] + " не предусмотрена в этом периоде, но в отчете отмечена как выполненная"
+            elif not has_heading:
+                reason = "в отчете нет раздела " + tz_item["num"] + ", хотя работа заявлена в акте"
             else:
                 reason = "раздел есть, но работа по пункту не описана"
-            llm_reason = llm_answer["reason"]
+            if not has_heading:
+                covered = "no"
+
+                # ИЗМ: если LLM считает, что подтверждено, а правило решило иначе, её довод не показываем
+            if covered == "yes" or covered == "partial":
+                llm_reason = None
+            else:
+                llm_reason = llm_answer["reason"]
             confidence = 0.8
 
             evidence_blocks = []

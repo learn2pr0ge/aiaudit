@@ -23,6 +23,13 @@
     {% if counts is none %}
         <div class="alert">Отчет ещё не готов. Дождитесь окончания проверки.</div>
     {% else %}
+                <section class="card">
+            <p>
+                Договор: <b>{{ contract_number or "не найден" }}</b>
+                · период: <b>{{ period_text or "не найден" }}</b>
+                · режим: <b>{% if llm_mode %}с LLM{% else %}без LLM{% endif %}</b>
+            </p>
+        </section>
         <section class="card summary">
             <div><span class="big">{{ findings|length }}</span><span class="muted">всего</span></div>
             <div><span class="big sev-high">{{ counts.high }}</span><span class="muted">высокая</span></div>
@@ -72,9 +79,9 @@
                     </tr>
                     </thead>
                     <tbody>
-                    {% for finding in shown_findings %}
-                        <tr>
-                            <td>{{ finding.id }}</td>
+                                    {% for finding in shown_findings %}
+                    <tr class="row-{{ finding.severity }}">
+                        <td>{{ finding.id }}</td>
                             <td>{{ finding.category }}</td>
                             <td>
                                 <b><a href="{{ url_for('webstart.finding_page', check_id=check_id, finding_id=finding.id) }}">{{ finding.title }}</a></b>

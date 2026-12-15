@@ -45,6 +45,10 @@
             <img class="page-image"
                  src="{{ url_for('webstart.page_image', check_id=check_id, doc=source.doc, page=source.page, hl=source.hl) }}"
                  alt="Страница {{ source.page }}">
+            <p>
+                <a href="{{ url_for('webstart.open_file', check_id=check_id, doc=source.doc) }}#page={{ source.page }}"
+target="_blank">Открыть PDF на этой странице</a>
+            </p>
         </section>
     {% endfor %}
 

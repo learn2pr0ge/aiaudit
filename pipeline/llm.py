@@ -10,6 +10,19 @@ import json
 load_dotenv()
 url = os.environ.get("LLM_URL")
 
+# функция проверки доступности LLM
+
+def llm_available():
+    models_url = url.replace("/chat/completions", "/models")
+    try:
+        response = requests.get(models_url, timeout=10)
+        return response.status_code == 200
+    except requests.RequestException:
+        return False
+
+
+
+
 # функция запроса к LLM
 def ask_llm(system_prompt, user_prompt, response_format=None):
     data = {
@@ -24,8 +37,12 @@ def ask_llm(system_prompt, user_prompt, response_format=None):
     }
     if response_format is not None:
         data["response_format"] = response_format
-
-    response = requests.post(url, json=data, timeout=520)
+    try:
+        response = requests.post(url, json=data, timeout=120)
+        response.raise_for_status()
+    except requests.RequestException as error:
+        print("LLM не ответила:", error)
+        return None
     final_response = response.json()["choices"][0]["message"]["content"]
     return final_response
 
@@ -77,4 +94,5 @@ def extract_fields(text, fields):
         for field in fields:
             empty_result[field] = None
         return empty_result
+
 

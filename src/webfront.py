@@ -133,6 +133,8 @@ def report_page(check_id):
     # findings_path = meta_dir / 'findings.json'
     # проверка наличия файла
     findings = load_findings(meta_dir)
+
+
     if findings is None:
         return render_template("report.html", check_id=check_id,
                                findings = [],
@@ -143,6 +145,32 @@ def report_page(check_id):
                                selected_severity="",
                                only_manual=False)
 
+    severity_order = {"high": 0, "medium": 1, "low": 2}
+
+    def sort_key(finding):
+        order = severity_order.get(finding.get("severity"), 3)
+        confidence = finding.get("confidence") or 0
+        return (order, -confidence)
+
+    findings.sort(key=sort_key)
+    # передача договора, периода и режима в сводке
+    contract_number = None
+    period_text = None
+    entities_path = meta_dir / "entities.json"
+    if entities_path.exists():
+        with open(entities_path, encoding="utf-8") as file:
+            entities = json.load(file)
+        contract = entities.get("contract") or {}
+        contract_number = contract.get("number")
+        period = entities.get("period") or {}
+        if period.get("from") and period.get("to"):
+            period_text = period["from"] + " - " + period["to"]
+    # проверка режима с llm и без
+
+    llm_mode = False
+    for finding in findings:
+        if finding.get("llm_reason"):
+            llm_mode = True
 
     feedback = load_feedback(meta_dir)
     counts = {
@@ -152,12 +180,12 @@ def report_page(check_id):
         "manual": 0
     }
 
-    # for finding in findings:
-    #     severity = finding.get("severity", "low")
-    #     if severity in counts:
-    #         counts[severity] += 1
-    #     if finding.get("manual_review"):
-    #         counts["manual"] += 1
+    for finding in findings:
+        severity = finding.get("severity", "low")
+        if severity in counts:
+            counts[severity] += 1
+        if finding.get("manual_review"):
+            counts["manual"] += 1
     #
     # # достаем bbox для каждого источника по id блока
     # blocks_by_id = {}
@@ -213,6 +241,9 @@ def report_page(check_id):
                            selected_severity= select_severity,
                            only_manual=only_manual,
                            feedback=feedback,
+                           contract_number=contract_number,
+                           period_text=period_text,
+                           llm_mode=llm_mode
                            )
 
 
@@ -325,3 +356,12 @@ def save_feedback(check_id, finding_id):
     return redirect(url_for("webstart.finding_page", check_id=check_id, finding_id=finding_id))
 
 
+# роут открытия pdf файла
+
+@webstart.route("/files/<check_id>/<doc>", methods=["GET"])
+def open_file(check_id, doc):
+    file_path = Path("data/uploads/" + check_id) / doc
+    if not file_path.exists():
+        print("Нет файла", file_path)
+        abort(404)
+    return send_file(file_path)
