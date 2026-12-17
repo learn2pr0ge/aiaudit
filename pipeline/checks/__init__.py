@@ -15,7 +15,7 @@ from pipeline.checks.refs import (
     ref_requisites
 )
 
-from pipeline.checks.semantic import tz_coverage
+from pipeline.checks.semantic import tz_coverage, qty_consistency
 
 # Реестр реализованных проверок
 CHECKS = [
@@ -27,5 +27,6 @@ CHECKS = [
     period_screens,
     ref_page,
     ref_requisites,
-    tz_coverage
+    tz_coverage,
+    qty_consistency
 ]
