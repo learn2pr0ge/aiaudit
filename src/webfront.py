@@ -107,9 +107,11 @@ def upload_page():
 def check_page(check_id):
     try:
         meta = load_meta(check_id)
+        target_path = url_for("webstart.report_page", check_id=check_id)
+        report_available = (Path('data/uploads/'+check_id)/'findings.json').exists()
     except FileNotFoundError:
         abort(404)
-    return render_template("check.html", meta=meta, doc_names=DOC_NAMES)
+    return render_template("check.html", meta=meta, doc_names=DOC_NAMES, report_available=report_available)
 
 # роут запуска проверки
 @webstart.route("/check/<check_id>/run", methods=["GET"])

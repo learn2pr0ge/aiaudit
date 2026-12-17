@@ -6,16 +6,24 @@ import requests
 from dotenv import load_dotenv
 import os
 import json
+from requests.adapters import HTTPAdapter
+
 
 load_dotenv()
 url = os.environ.get("LLM_URL")
+llm_max_workers = int(os.environ.get("LLM_MAX_WORKERS", "6"))
+llm_timeout = int(os.environ.get("LLM_TIMEOUT", "120"))
 
+session = requests.Session()
+adapter = HTTPAdapter(pool_connections=llm_max_workers, pool_maxsize=llm_max_workers)
+session.mount("http://", adapter)
+session.mount("https://", adapter)
 # функция проверки доступности LLM
 
 def llm_available():
     models_url = url.replace("/chat/completions", "/models")
     try:
-        response = requests.get(models_url, timeout=10)
+        response = session.get(models_url, timeout=10)
         return response.status_code == 200
     except requests.RequestException:
         return False
@@ -38,7 +46,7 @@ def ask_llm(system_prompt, user_prompt, response_format=None):
     if response_format is not None:
         data["response_format"] = response_format
     try:
-        response = requests.post(url, json=data, timeout=120)
+        response = session.post(url, json=data, timeout=llm_timeout)
         response.raise_for_status()
     except requests.RequestException as error:
         print("LLM не ответила:", error)
