@@ -404,6 +404,117 @@ def structure_tz(entities, blocks):
 
     return findings
 
+
+## Проверка совпадения количества в акте с совпадением в количестве в отчете
+
+COUNT_BLOCKS = 10   # для подсчёта нужно больше фрагментов, чем для покрытия
+
+COUNT_FORMAT = {
+    "type": "json_schema",
+    "json_schema": {
+        "name": "count",
+        "schema": {
+            "type": "object",
+            "properties": {
+                "count": {"type": ["integer", "null"]},
+                "evidence": {"type": "array", "items": {"type": "string"}},
+                "reason": {"type": "string"},
+            },
+            "required": ["count", "evidence", "reason"],
+        },
+    },
+}
+
+PROMPT_FOR_COUNT = """Ты проверяешь отчёт подрядчика за месяц.
+Тебе дают название работы из акта и фрагменты отчёта с id.
+Посчитай, сколько отдельных единиц этой работы (например, рассылок или писем) реально описано в отчёте:
+с датой, темой или результатом. Оглавление и общие фразы вроде «выполнены рассылки» не считаются.
+Если по фрагментам посчитать нельзя, верни count = null.
+В evidence перечисли id фрагментов, где описаны эти единицы. reason - одно-два предложения."""
+
+
+def ask_count(act_row, candidate_blocks):
+    user_prompt = "Работа из акта: " + act_row["name"] + "\n\nФрагменты отчёта:\n"
+    for block, score in candidate_blocks:
+        user_prompt = user_prompt + "[" + block["id"] + "] " + block["text"][:1500] + "\n\n"
+
+    answer = ask_llm(PROMPT_FOR_COUNT, user_prompt, COUNT_FORMAT)
+    if answer is None:
+        return None
+    try:
+        return json.loads(answer)
+    except json.JSONDecodeError:
+        print("qty_consistency: LLM вернула не JSON")
+        return None
+
+
+def get_fact_qty(act_row):
+    fact = act_row.get("fact") or {}
+    return fact.get("qty")
+
+
+def qty_consistency(entities, blocks):
+    findings = []
+    act_rows = entities.get("act_rows", [])
+    report_blocks = get_report_blocks(blocks)
+    if not act_rows or not report_blocks:
+        print("qty_consistency: нет строк акта или отчета, пропускаем")
+        return findings
+    if not llm_available():
+        print("qty_consistency: LLM недоступна, пропускаем")
+        return findings
+
+    block_by_id = {}
+    for block in blocks:
+        block_by_id[block["id"]] = block
+
+    report_texts = []
+    for block in report_blocks:
+        report_texts.append(block["text"])
+    report_vectors = get_embedding_model().encode(report_texts, normalize_embeddings=True)
+
+    for act_row in act_rows:
+        act_qty = get_fact_qty(act_row)
+        # штучные работы: 1 месяц поддержки или 1 план считать нечего
+        if act_qty is None or act_qty < 2:
+            continue
+
+        similar_blocks = find_similar_blocks(act_row["name"], report_blocks, report_vectors)
+        candidate_blocks = similar_blocks[:COUNT_BLOCKS]
+
+        answer = ask_count(act_row, candidate_blocks)
+        if answer is None or answer["count"] is None:
+            continue
+
+        report_qty = answer["count"]
+        if report_qty >= act_qty:
+            continue
+
+        # первым источником строка акта, потом фрагменты отчета
+        sources = []
+        act_block = block_by_id.get(act_row.get("src"))
+        if act_block is not None:
+            sources.append(make_source(act_block))
+        for block_id in answer["evidence"][:3]:
+            if block_id in block_by_id:
+                sources.append(make_source(block_by_id[block_id]))
+
+        findings.append({
+            "check": "qty_consistency",
+            "category": "Количество",
+            "title": "В акте " + str(act_qty) + ", в отчёте подтверждено " + str(report_qty),
+            "explanation": "«" + act_row["name"] + "» (строка " + str(act_row.get("num")) + " акта): в акте указано "
+                           + str(act_qty) + ", а в содержательном отчёте описано только " + str(report_qty),
+            "severity": "high",
+            "confidence": 0.7,
+            "manual_review": True,
+            "sources": sources,
+            "llm_reason": answer["reason"],
+        })
+
+    return findings
+
+
 # # проверка руками: python -m pipeline.checks.semantic data/uploads/<check_id>
 if __name__ == "__main__":
     import sys
