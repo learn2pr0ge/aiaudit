@@ -96,7 +96,7 @@ def extract_fields(text, fields):
     try:
         answer = ask_llm(PROMPT_FOR_EXTRACT,text, response_format)
         return json.loads(answer)
-    except (json.decoder.JSONDecodeError, KeyError) as error:
+    except (json.decoder.JSONDecodeError, KeyError, TypeError) as error:
         print("extract_fields: не получилось", error)
         empty_result = {}
         for field in fields:

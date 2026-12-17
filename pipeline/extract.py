@@ -19,7 +19,7 @@ from pipeline.tables import (
     parse_fin_tables,
 )
 from pipeline.tz import extract_tz_items
-
+from pipeline.primary_docs import collect_primary_docs, merge_primary_docs
 
 # извлекаем фактический период оказания услуг из текста акта
 def extract_act_period(blocks):
@@ -220,7 +220,8 @@ def extract_check(check_dir):
         "dates": report_dates,
         "report_counts": report_counts,
     }
-
+    llm_docs = collect_primary_docs(entities, blocks)
+    entities["primary_docs"] = merge_primary_docs(primary_docs, llm_docs)
     entities_path = check_dir / "entities.json"
     entities_json = json.dumps(entities, ensure_ascii=False, indent=2)
     entities_path.write_text(entities_json, encoding="utf-8")

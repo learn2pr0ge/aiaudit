@@ -359,6 +359,51 @@ def tz_coverage(entities, blocks):
 
     return findings
 
+# функция проверки что пункты ТЗ идут один за другим
+
+
+def structure_tz(entities, blocks):
+    findings = []
+    tz_items = entities.get("tz_items", [])
+    report_blocks = get_report_blocks(blocks)
+    if not tz_items or not report_blocks:
+        print("structure_tz: нет пунктов ТЗ или содержательного отчета, пропускаем")
+        return findings
+
+    # Для каждого пункта ТЗ ищем, где в отчете стоит его заголовок
+    found_items = []
+    for tz_item in tz_items:
+        heading_blocks = find_heading_blocks(tz_item, report_blocks)
+        if not heading_blocks:
+            continue   # раздела нет - это уже ловит tz_coverage
+        heading = heading_blocks[0]
+        found_items.append({
+            "tz_item": tz_item,
+            "block": heading,
+            "position": report_blocks.index(heading),   # место в отчете по порядку
+        })
+
+    # tz_items идут в порядке ТЗ, значит и места в отчете должны расти
+    previous = None
+    for current in found_items:
+        if previous is not None and current["position"] < previous["position"]:
+            current_num = current["tz_item"]["num"]
+            previous_num = previous["tz_item"]["num"]
+            findings.append({
+                "check": "structure_tz",
+                "category": "Структура отчёта",
+                "title": "Раздел " + current_num + " стоит раньше раздела " + previous_num,
+                "explanation": "В ТЗ пункт " + previous_num + " идёт перед " + current_num
+                               + ", а в отчёте наоборот. Разделы отчёта должны повторять нумерацию ТЗ",
+                "severity": "low",
+                "confidence": 0.7,
+                "manual_review": True,
+                "sources": [make_source(current["block"]), make_source(previous["block"])],
+            })
+        previous = current
+
+    return findings
+
 # # проверка руками: python -m pipeline.checks.semantic data/uploads/<check_id>
 if __name__ == "__main__":
     import sys
@@ -374,6 +419,7 @@ if __name__ == "__main__":
     result = tz_coverage(entities, blocks)
     print(json.dumps(result, ensure_ascii=False, indent=2))
     print("Замечаний:", len(result))
+
     with open(check_folder + "/findings.json", "w", encoding="utf-8") as findings_file:
         json.dump(result, findings_file, ensure_ascii=False, indent=2)
 
