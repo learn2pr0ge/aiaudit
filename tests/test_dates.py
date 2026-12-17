@@ -94,6 +94,7 @@ print("\nПроверка period_primary")
 assert len(period_primary(entities, blocks)) == 0
 print("Корректный первичный документ — тест пройден")
 
+primary_document["period"] = []
 
 primary_document["date"] = "2025-10-31"
 
@@ -166,10 +167,12 @@ primary_document["period"] = [
 
 findings = period_primary(entities, blocks)
 
-assert len(findings) == 2
-assert findings[0]["id"] != findings[1]["id"]
+assert len(findings) == 1
+assert findings[0]["title"] == (
+    "Период первичного документа вне отчётного периода"
+)
 
-print("Одновременно неверные дата и период — тест пройден")
+print("Приоритет периода над датой — тест пройден")
 
 
 primary_document["date"] = None
@@ -215,6 +218,67 @@ primary_document["date"] = "2025-11-30"
 assert len(period_primary({}, blocks)) == 0
 print("Пустые данные первички — тест пройден")
 
+# Проверяем документы с несколькими текстовыми периодами
+primary_document["type"] = "invoice"
+primary_document["date"] = "2025-10-31"
+primary_document["period"] = []
+primary_document["text_periods"] = [
+    ["2025-10-01", "2025-10-31"],
+    ["2025-11-01", "2025-11-30"]
+]
+
+assert len(period_primary(entities, blocks)) == 0
+print("Счёт включает отчётный месяц — тест пройден")
+
+
+primary_document["text_periods"] = [
+    ["2025-10-01", "2025-10-31"]
+]
+
+assert len(period_primary(entities, blocks)) == 1
+print("Услуги вне отчётного периода — тест пройден")
+
+
+primary_document["text_periods"] = []
+primary_document["date"] = "2025-07-03"
+
+assert len(period_primary(entities, blocks)) == 0
+print("Счёт без достоверного периода — тест пройден")
+
+
+primary_document["type"] = "payment_order"
+primary_document["date"] = "2025-12-10"
+
+assert len(period_primary(entities, blocks)) == 0
+print("Оплата после отчётного периода — тест пройден")
+
+
+primary_document["date"] = "2025-11-21"
+primary_document["text_periods"] = [
+    ["2025-10-01", "2025-10-31"]
+]
+
+assert len(period_primary(entities, blocks)) == 0
+print("Оплата внутри отчётного периода — тест пройден")
+
+
+primary_document["date"] = "2025-10-29"
+primary_document["text_periods"] = [
+    ["2025-09-01", "2025-10-31"]
+]
+
+assert len(period_primary(entities, blocks)) == 1
+print("Дата и период оплаты вне отчётного — тест пройден")
+
+
+# Восстанавливаем исходные данные
+primary_document["type"] = "timesheet"
+primary_document["date"] = "2025-11-30"
+primary_document["period"] = [
+    "2025-11-01",
+    "2025-11-30"
+]
+primary_document["text_periods"] = []
 
 # ==================================================
 # PERIOD_INVOICE
@@ -592,7 +656,7 @@ findings.extend(period_primary(entities, blocks))
 findings.extend(period_invoice(entities, blocks))
 findings.extend(period_screens(entities, blocks))
 
-assert len(findings) == 5
+assert len(findings) == 4
 
 finding_ids = []
 

@@ -287,25 +287,93 @@ def period_primary(entities, blocks):
         )
         return findings
 
-    for document in primary_docs:
-        check_primary_date(
-            document,
-            report_period,
-            entities,
-            blocks,
-            findings
-        )
+    report_start, report_end = report_period
 
-        check_primary_period(
-            document,
-            report_period,
-            entities,
-            blocks,
-            findings
+    for document in primary_docs:
+        document_type = document.get("type")
+        text_periods = document.get("text_periods") or []
+
+        # Проверяем явно указанный период документа
+        if document.get("period"):
+            check_primary_period(
+                document,
+                report_period,
+                entities,
+                blocks,
+                findings
+            )
+            continue
+
+        # Проверяем периоды оказания услуг
+        if text_periods:
+            matching_period = False
+            valid_periods = []
+
+            for text_period in text_periods:
+                if not isinstance(text_period, list):
+                    continue
+
+                if len(text_period) != 2:
+                    continue
+
+                start_date = parse_date(text_period[0])
+                end_date = parse_date(text_period[1])
+
+                if start_date is None or end_date is None:
+                    continue
+
+                if start_date > end_date:
+                    continue
+
+                valid_periods.append(text_period)
+
+                if start_date <= report_end and end_date >= report_start:
+                    matching_period = True
+
+            if matching_period:
+                continue
+
+            # Для платежей учитываем также дату оплаты
+            if document_type == "payment_order":
+                payment_date = parse_date(document.get("date"))
+
+                if payment_date is None:
+                    continue
+
+                if report_start <= payment_date <= report_end:
+                    continue
+
+            if valid_periods:
+                checked_document = document.copy()
+                checked_document["period"] = valid_periods[0]
+
+                check_primary_period(
+                    checked_document,
+                    report_period,
+                    entities,
+                    blocks,
+                    findings
+                )
+
+            continue
+
+        # Дата табеля используется при отсутствии периода
+        if document_type == "timesheet":
+            check_primary_date(
+                document,
+                report_period,
+                entities,
+                blocks,
+                findings
+            )
+            continue
+
+        logger.info(
+            "period_primary: отсутствует достоверный период документа %s",
+            document.get("src")
         )
 
     return findings
-
 
 def parse_invoice_period(period_text, report_period):
     if not isinstance(period_text, str):

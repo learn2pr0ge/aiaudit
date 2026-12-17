@@ -2,6 +2,7 @@ import json
 import re
 import sys
 from pathlib import Path
+from calendar import monthrange
 
 from pipeline.regex_utils import (
     extract_all_dates,
@@ -37,7 +38,10 @@ def extract_act_period(blocks):
 
 # определяем тип первичного документа по ключевым словам на странице
 def detect_primary_doc_type(lower_text):
-    if "табель" in lower_text and "учета рабочего времени" in lower_text:
+    if "табель" in lower_text and re.search(
+        r"уч[её]та\s+рабочего\s+времени",
+        lower_text
+    ):
         return "timesheet"
     if "бухгалтерская справка" in lower_text:
         return "accounting_note"
@@ -71,6 +75,102 @@ def extract_primary_doc_number(page_text):
         return num_match.group(1).strip()
     return None
 
+# Извлекаем период с названиями месяцев
+def extract_text_period(page_text):
+    months = {
+        "января": 1,
+        "февраля": 2,
+        "марта": 3,
+        "апреля": 4,
+        "мая": 5,
+        "июня": 6,
+        "июля": 7,
+        "августа": 8,
+        "сентября": 9,
+        "октября": 10,
+        "ноября": 11,
+        "декабря": 12,
+    }
+
+    period_matches = re.findall(
+        r"с\s+(\d{1,2})\s+([а-яё]+)\s+"
+        r"по\s+(\d{1,2})\s+([а-яё]+)\s+(\d{4})",
+        page_text.lower()
+    )
+
+    periods = []
+
+    for period_match in period_matches:
+        start_day, start_month, end_day, end_month, year = period_match
+
+        if start_month not in months or end_month not in months:
+            continue
+
+        year = int(year)
+        start_day = int(start_day)
+        end_day = int(end_day)
+        start_month = months[start_month]
+        end_month = months[end_month]
+
+        if not 1 <= start_day <= monthrange(year, start_month)[1]:
+            continue
+
+        if not 1 <= end_day <= monthrange(year, end_month)[1]:
+            continue
+
+        start_date = f"{year:04d}-{start_month:02d}-{start_day:02d}"
+        end_date = f"{year:04d}-{end_month:02d}-{end_day:02d}"
+
+        if start_date <= end_date:
+            periods.append([start_date, end_date])
+
+    # Извлекаем периоды, указанные только названиями месяцев
+    month_names = {
+        "январь": 1,
+        "февраль": 2,
+        "март": 3,
+        "апрель": 4,
+        "май": 5,
+        "июнь": 6,
+        "июль": 7,
+        "август": 8,
+        "сентябрь": 9,
+        "октябрь": 10,
+        "ноябрь": 11,
+        "декабрь": 12,
+    }
+
+    month_matches = re.findall(
+        r"\bза\s+([а-яё]+)"
+        r"(?:\s*[-–—]\s*([а-яё]+))?"
+        r"\s+(\d{4})",
+        page_text.lower()
+    )
+
+    for month_match in month_matches:
+        start_month, end_month, year = month_match
+
+        if not end_month:
+            end_month = start_month
+
+        if start_month not in month_names or end_month not in month_names:
+            continue
+
+        year = int(year)
+        start_month = month_names[start_month]
+        end_month = month_names[end_month]
+
+        if start_month > end_month:
+            continue
+
+        last_day = monthrange(year, end_month)[1]
+
+        start_date = f"{year:04d}-{start_month:02d}-01"
+        end_date = f"{year:04d}-{end_month:02d}-{last_day:02d}"
+
+        periods.append([start_date, end_date])
+
+    return periods
 
 # извлекаем период из первичного документа и ставим даты по возрастанию
 def extract_primary_doc_period(page_text):
@@ -79,7 +179,7 @@ def extract_primary_doc_period(page_text):
         return sorted([date_from, date_to])
 
     pair_match = re.search(
-        r"\b(\d{2}\.\d{2}\.\d{4})\s*[-–]?\s*(\d{2}\.\d{2}\.\d{4})\b",
+        r"\b(\d{2}\.\d{2}\.\d{4})\s*[-–—]\s*(\d{2}\.\d{2}\.\d{4})\b",
         page_text,
     )
     if pair_match:
@@ -88,8 +188,87 @@ def extract_primary_doc_period(page_text):
         if first_date and second_date:
             return sorted([first_date, second_date])
 
+        # В табелях границы периода могут находиться в соседних ячейках
+    if detect_primary_doc_type(page_text.lower()) == "timesheet":
+        period_match = re.search(
+            r"\b(\d{2}\.\d{2}\.\d{4})\s+(\d{2}\.\d{2}\.\d{4})\b",
+            page_text
+        )
+
+        if period_match:
+            start_date = parse_iso_date(period_match.group(1))
+            end_date = parse_iso_date(period_match.group(2))
+
+            if start_date and end_date and start_date < end_date:
+                return [start_date, end_date]
+
     return []
 
+# Определяем дату документа, исключая служебные даты ЭП
+def extract_primary_doc_date(page_text):
+    document_text = re.split(
+        r"Документ подписан и передан|Передан через Диадок",
+        page_text,
+        maxsplit=1,
+        flags=re.IGNORECASE,
+    )[0]
+
+    # Приоритет имеет дата рядом с номером документа
+    header_match = re.search(
+        r"(?:Сч[её]т(?:-фактура|-оферта|\s+на\s+оплату)?|Акт(?:\s+сдачи[-–]при[её]мки)?|Бухгалтерская\s+справка|Плат[её]жное\s+поручение)"
+        r"\s*№\s*[\w/-]+\s+от\s+"
+        r"([«\"']?\d{1,2}[»\"']?(?:\.\d{2}\.\d{2,4}|\s+[А-Яа-яЁё]+\s+\d{4}))",
+        document_text,
+        flags=re.IGNORECASE,
+    )
+
+    if header_match:
+        document_date = parse_iso_date(header_match.group(1))
+        if document_date:
+            return document_date
+
+    found_dates = extract_all_dates(document_text, None, None)
+    unique_dates = []
+
+    # Убираем неполные даты и повторяющиеся значения
+    for found_date in found_dates:
+        date_value = found_date.get("value")
+
+        if not date_value or len(date_value) != 10:
+            continue
+
+        if date_value not in unique_dates:
+            unique_dates.append(date_value)
+
+
+    # Повторяющаяся дата в банковской форме вероятнее относится к платежу
+    if detect_primary_doc_type(document_text.lower()) == "payment_order":
+        for date_value in unique_dates:
+            formatted_date = (
+                date_value[8:10] + "."
+                + date_value[5:7] + "."
+                + date_value[:4]
+            )
+
+            if document_text.count(formatted_date) >= 2:
+                return date_value
+
+
+    # При наличии более двух уникальных дат выбираем наиболее позднюю
+    if len(unique_dates) > 2:
+        return max(unique_dates)
+
+    # Сохраняем прежний способ поиска для остальных случаев
+    date_match = re.search(
+        r"(?:Дата(?:\s+составления)?\s*:?\s*|от\s+)([«\"']?\d{1,2}[»\"']?(?:\.\d{2}\.\d{4}|\s+[А-Яа-яЁё]+\s+\d{4}))",
+        document_text,
+        flags=re.IGNORECASE,
+    )
+
+    if date_match:
+        return parse_iso_date(date_match.group(1))
+
+    return None
 
 # собираем реквизиты первичных документов со страниц 3+ финансового отчета
 def extract_primary_docs(blocks):
@@ -117,15 +296,9 @@ def extract_primary_docs(blocks):
         doc_type = detect_primary_doc_type(lower_text)
         doc_number = extract_primary_doc_number(full_text)
         period_list = extract_primary_doc_period(full_text)
+        text_periods = extract_text_period(full_text)
 
-        doc_date = None
-        date_match = re.search(
-            r"(?:Дата(?:\s+составления)?\s*:?\s*|от\s+)([«\"']?\d{1,2}[»\"']?(?:\.\d{2}\.\d{4}|\s+[А-Яа-яЁё]+\s+\d{4}))",
-            full_text,
-            flags=re.IGNORECASE,
-        )
-        if date_match:
-            doc_date = parse_iso_date(date_match.group(1))
+        doc_date = extract_primary_doc_date(full_text)
 
         doc_sum = None
         sum_match = re.search(
@@ -142,6 +315,7 @@ def extract_primary_docs(blocks):
                 "number": doc_number,
                 "date": doc_date,
                 "period": period_list,
+                "text_periods": text_periods,
                 "sum": doc_sum,
                 "page": page_num,
                 "src": first_src,
