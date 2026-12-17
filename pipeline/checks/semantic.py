@@ -8,8 +8,9 @@ import json
 import numpy as np
 import requests
 from sentence_transformers import SentenceTransformer
+from concurrent.futures import ThreadPoolExecutor
 
-from pipeline.llm import ask_llm, llm_available
+from pipeline.llm import ask_llm, llm_available, llm_max_workers
 
 TOP_BLOCKS = 5
 SIMIL_THRESHOLD = 0.5
@@ -66,6 +67,43 @@ def get_embedding_model():
     if emb_model is None:
         emb_model = SentenceTransformer('BAAI/bge-m3')
     return emb_model
+
+# собираем блоки-кандидаты для одного пункта ТЗ: сначала блоки с заголовком пункта,
+# потом похожие по смыслу, но без повторов
+def collect_candidate_blocks(tz_item, report_blocks, report_vectors):
+    heading_blocks = find_heading_blocks(tz_item, report_blocks)
+    similar_blocks = find_similar_blocks(tz_item["title"], report_blocks, report_vectors)
+
+    canditate_blocks = []
+    for block in heading_blocks:
+        canditate_blocks.append((block, 1.0))
+    for block, score in similar_blocks:
+        if block not in heading_blocks:
+            canditate_blocks.append((block, score))
+    canditate_blocks = canditate_blocks[:TOP_BLOCKS]
+    return canditate_blocks, heading_blocks
+
+# шлём запросы к LLM по всем пунктам ТЗ параллельно
+# на выходе список ответов в исходном порядке пунктов (где не ответила - None)
+def ask_coverage_parallel(coverage_tasks):
+    llm_answers = []
+    for task in coverage_tasks:
+        llm_answers.append(None)
+
+    executor = ThreadPoolExecutor(max_workers=llm_max_workers)
+    future_to_index = {}
+    for index in range(len(coverage_tasks)):
+        tz_item = coverage_tasks[index]["tz_item"]
+        canditate_blocks = coverage_tasks[index]["canditate_blocks"]
+        future = executor.submit(ask_coverage, tz_item, canditate_blocks)
+        future_to_index[future] = index
+
+    for future in future_to_index:
+        index = future_to_index[future]
+        llm_answers[index] = future.result()
+
+    executor.shutdown()
+    return llm_answers
 
 # функия выбора блоков для содержательного отчета
 
@@ -217,26 +255,38 @@ def tz_coverage(entities, blocks):
     for block in report_blocks:
         report_texts.append(block["text"])
     report_vectors = get_embedding_model().encode(report_texts, normalize_embeddings=True)
-
+    coverage_tasks = []
     for tz_item in tz_items:
-        heading_blocks = find_heading_blocks(tz_item, report_blocks)
-        similar_blocks = find_similar_blocks(tz_item["title"], report_blocks, report_vectors)
+        canditate_blocks, heading_blocks = collect_candidate_blocks(
+            tz_item, report_blocks, report_vectors
+        )
+        task = {
+            "tz_item": tz_item,
+            "canditate_blocks": canditate_blocks,
+            "has_heading": len(heading_blocks) > 0,
+            "claimed_in_act": is_claimed_in_act(tz_item, entities),
+            "tz_block": block_by_id.get(tz_item["src"]),
+        }
+        coverage_tasks.append(task)
 
-        canditate_blocks = []
-        for block in heading_blocks:
-            canditate_blocks.append((block, 1.0))
-        for block, score in similar_blocks:
-            if block not in heading_blocks:
-                canditate_blocks.append((block, score))
-        canditate_blocks = canditate_blocks[:TOP_BLOCKS]
-        has_heading = len(heading_blocks) > 0
-        claimed_in_act = is_claimed_in_act(tz_item, entities)
-        tz_block = block_by_id.get(tz_item["src"])
+    # если LLM доступна, опрашиваем все пункты разом, иначе оставляем ответы пустыми
+    if use_llm:
+        llm_answers = ask_coverage_parallel(coverage_tasks)
+    else:
+        llm_answers = []
+        for task in coverage_tasks:
+            llm_answers.append(None)
 
-        llm_answer = None
+    # по готовым ответам решаем по правилам, порядок пунктов сохраняем
+    for index in range(len(coverage_tasks)):
+        task = coverage_tasks[index]
+        tz_item = task["tz_item"]
+        has_heading = task["has_heading"]
+        claimed_in_act = task["claimed_in_act"]
+        tz_block = task["tz_block"]
+        llm_answer = llm_answers[index]
         llm_reason = None
-        if use_llm:
-            llm_answer = ask_coverage(tz_item, canditate_blocks)
+
         # если llm не отвечает
         if llm_answer is None:
             # без LLM замечание если в отчете нет раздела с заголовком пункта
@@ -296,8 +346,7 @@ def tz_coverage(entities, blocks):
                 if block_id in block_by_id:
                     evidence_blocks.append(block_by_id[block_id])
 
-    # первым источником ставим сам пункт ТЗ в договоре
-
+        # первым источником ставим сам пункт ТЗ в договоре
         source_blocks = []
         if tz_block is not None:
             source_blocks.append(tz_block)
