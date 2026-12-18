@@ -26,7 +26,7 @@ def clean_table_rows(raw_rows):
             if cell is None:
                 cleaned_row.append("")
             else:
-                cleaned_row.append(cell.replace("\n", " ").strip())
+                cleaned_row.append((cell or "").replace("\n", " ").strip())
         cleaned_rows.append(cleaned_row)
     return cleaned_rows
 

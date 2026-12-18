@@ -91,11 +91,13 @@ def extract_tz_items(blocks):
                 # не принимаем число из даты (например, "30 декабря 2026 года") за номер пункта
                 first_word = item_rest.split(" ", 1)[0]
                 if "." not in item_num and month_to_num(first_word) is not None:
-                    if current_item is not None:
-                        current_item["text"] = clean_spaces(
-                            current_item["text"] + " " + cleaned_line
-                        )
-                    continue
+                    # не принимаем обычные числа без точки больше 20 (например, "100 Гб в месяц...") за номер раздела ТЗ
+                    if "." not in item_num and int(item_num) > 20:
+                        if current_item is not None:
+                            current_item["text"] = clean_spaces(
+                                current_item["text"] + " " + cleaned_line
+                            )
+                        continue
 
                 if current_item is not None:
                     tz_items.append(current_item)

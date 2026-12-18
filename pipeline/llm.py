@@ -2,12 +2,12 @@
 Файл функций взаимодействия с LLM
 """
 
+import json
+import os
+
 import requests
 from dotenv import load_dotenv
-import os
-import json
 from requests.adapters import HTTPAdapter
-
 
 load_dotenv()
 url = os.environ.get("LLM_URL")
@@ -20,15 +20,14 @@ session.mount("http://", adapter)
 session.mount("https://", adapter)
 # функция проверки доступности LLM
 
+
 def llm_available():
-    models_url = url.replace("/chat/completions", "/models")
+    models_url = (url or "").replace("/chat/completions", "/models")
     try:
         response = session.get(models_url, timeout=10)
         return response.status_code == 200
     except requests.RequestException:
         return False
-
-
 
 
 # функция запроса к LLM
@@ -37,11 +36,11 @@ def ask_llm(system_prompt, user_prompt, response_format=None):
         "model": "amd/Qwen3.8-27B-Quark-AWQ-INT4-W4A16",
         "messages": [
             {"role": "system", "content": system_prompt},
-            {"role": "user", "content": user_prompt}
+            {"role": "user", "content": user_prompt},
         ],
         "max_tokens": 2048,
         "temperature": 0,
-        "chat_template_kwargs": {"enable_thinking": False}
+        "chat_template_kwargs": {"enable_thinking": False},
     }
     if response_format is not None:
         data["response_format"] = response_format
@@ -53,6 +52,7 @@ def ask_llm(system_prompt, user_prompt, response_format=None):
         return None
     final_response = response.json()["choices"][0]["message"]["content"]
     return final_response
+
 
 # функция извлечения полей
 
@@ -73,6 +73,7 @@ PROMPT_FOR_EXTRACT = """
 - Даты формата месяц год возвращай как месяц год. (пример ноябрь 2025)
 """
 
+
 def extract_fields(text, fields):
     # fields - словарь: имя поля -> описание для модели
     # собираем JSON-схему: каждое поле это строка или null
@@ -83,18 +84,14 @@ def extract_fields(text, fields):
             "description": fields[field],
         }
 
-    schema = {
-        "type": "object",
-        "properties": propert,
-        "required": list(fields.keys())
-    }
+    schema = {"type": "object", "properties": propert, "required": list(fields.keys())}
     response_format = {
         "type": "json_schema",
         "json_schema": {"name": "fields", "schema": schema},
     }
 
     try:
-        answer = ask_llm(PROMPT_FOR_EXTRACT,text, response_format)
+        answer = ask_llm(PROMPT_FOR_EXTRACT, text, response_format)
         return json.loads(answer)
     except (json.decoder.JSONDecodeError, KeyError, TypeError) as error:
         print("extract_fields: не получилось", error)
@@ -102,5 +99,3 @@ def extract_fields(text, fields):
         for field in fields:
             empty_result[field] = None
         return empty_result
-
-
