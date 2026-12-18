@@ -305,21 +305,34 @@ def parse_fin_tables(blocks):
             if not is_item_number(compact_cells[0]) or len(compact_cells) < 7:
                 continue
 
-            qty_val = parse_number(compact_cells[3])
-            pages_list = (
-                parse_pages_list(compact_cells[7]) if len(compact_cells) > 7 else []
+            # если первый столбец — "№ п/п", а второй — номер пункта калькуляции, сдвигаем индексы на 1
+            offset = (
+                1 if len(compact_cells) >= 8 and is_item_number(compact_cells[1]) else 0
             )
-            contractor_name = compact_cells[8] if len(compact_cells) > 8 else ""
+
+            qty_val = parse_number(compact_cells[3 + offset])
+            pages_idx = 7 + offset
+            contractor_idx = 8 + offset
+            pages_list = (
+                parse_pages_list(compact_cells[pages_idx])
+                if len(compact_cells) > pages_idx
+                else []
+            )
+            contractor_name = (
+                compact_cells[contractor_idx]
+                if len(compact_cells) > contractor_idx
+                else ""
+            )
 
             fin_rows.append(
                 {
-                    "num": clean_item_num(compact_cells[0]),
-                    "name": compact_cells[1],
-                    "unit": compact_cells[2],
+                    "num": clean_item_num(compact_cells[0 + offset]),
+                    "name": compact_cells[1 + offset],
+                    "unit": compact_cells[2 + offset],
                     "qty": normalize_qty(qty_val),
-                    "calc_sum": parse_number(compact_cells[4]),
-                    "fact_sum": parse_number(compact_cells[6]),
-                    "docs": split_primary_docs_cell(compact_cells[5]),
+                    "calc_sum": parse_number(compact_cells[4 + offset]),
+                    "fact_sum": parse_number(compact_cells[6 + offset]),
+                    "docs": split_primary_docs_cell(compact_cells[5 + offset]),
                     "pages": pages_list,
                     "contractor": contractor_name,
                     "src": block["id"],
