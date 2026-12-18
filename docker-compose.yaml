@@ -1,0 +1,30 @@
+services:
+  uwsgi:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    volumes:
+      - socket_volume:/tmp
+      - ./data:/home/aiaudit/data
+    networks:
+      - app_net
+
+  nginx:
+    build:
+      context: ./nginx
+      dockerfile: Dockerfile
+    ports:
+      - "80:80"
+    volumes:
+      - socket_volume:/tmp
+    networks:
+      - app_net
+    depends_on:
+      - uwsgi
+
+volumes:
+  socket_volume:
+
+networks:
+  app_net:
+    driver: bridge
