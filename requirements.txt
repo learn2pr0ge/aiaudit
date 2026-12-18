@@ -35,9 +35,7 @@ psutil==7.2.2
 pydantic==2.14.4
 pydantic_core==2.50.5
 Pygments==2.21.0
-pymupdf==2.2
-pymupdf4llm==2.2
-pymupdf_layout==2.2
+pymupdf==1.24.14
 pytesseract==0.3.13
 python-dotenv==1.2.4
 PyYAML==6.0.4
@@ -63,4 +61,5 @@ typer==0.29.3
 typing-inspection==0.4.5
 typing_extensions==4.16.0
 urllib3==2.8.0
+uWSGI==2.0.31
 Werkzeug==3.1.9

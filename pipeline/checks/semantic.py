@@ -3,10 +3,24 @@
 Тут tz_coverage: каждый пункт ТЗ раскрыт в содержательном отчете
 """
 import os
-os.environ["HF_HUB_OFFLINE"] = "1"
 import json
 import numpy as np
 import requests
+from pathlib import Path
+
+# проверка если ли скачанная модель SentenceTransformer чтобы в след раз использовать только локальную
+
+# Кэш HF лежит в ~/.cache/huggingface/hub, если не задан HF_HOME
+hf_home = os.getenv("HF_HOME", str(Path.home() / ".cache" / "huggingface"))
+model_cache = Path(hf_home) / "hub" / "models--BAAI--bge-m3"
+
+# Модель уже скачана - работаем офлайн, иначе даём скачать при первом запуске
+if model_cache.exists():
+    os.environ["HF_HUB_OFFLINE"] = "1"
+else:
+    print("bge-m3 нет в кэше, скачиваем (нужен интернет, около 2 ГБ)")
+
+from sentence_transformers import SentenceTransformer
 from sentence_transformers import SentenceTransformer
 from concurrent.futures import ThreadPoolExecutor
 

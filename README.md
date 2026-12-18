@@ -1,3 +1,52 @@
+# Запуск проекта через Docker
+
+```
+git clone https://github.com/learn2pr0ge/aiaudit
+cd aiaudit
+```
+
+Если у вас не установлен Docker то следуйте данной инструкции
+
+## Установка Docker и Docker Compose (Ubuntu / Debian)
+
+## 1. Быстрая установка через официальный скрипт
+Самый простой способ установить актуальную версию Docker Engine и плагин Docker Compose (v2):
+
+```bash
+curl -fsSL https://docker.com -o get-docker.sh
+sudo sh get-docker.sh
+```
+
+## 2. Настройка прав (запуск без `sudo`)
+Добавьте текущего пользователя в группу `docker`, чтобы не вводить `sudo` перед каждой командой:
+
+```bash
+sudo usermod -aG docker \$USER
+newgrp docker
+```
+
+## 3. Проверка установки
+Убедитесь, что Docker и Compose работают корректно:
+
+```bash
+docker --version
+docker compose version
+```
+
+> **Примечание:** В современных версиях используется команда `docker compose` (через пробел) вместо устаревшего `docker-compose`.
+
+
+### Обязательно сделайте .env файл и скопируйте его в корень проекта
+
+```
+docker compose build
+docker compose up
+```
+
+По адресу: http://localhost/ проект будет доступен
+
+
+
 # Правила команды
 
 Коротко о том, как мы пишем код и работаем в Git. Читаем все.
