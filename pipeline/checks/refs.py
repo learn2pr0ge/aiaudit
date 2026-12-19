@@ -228,6 +228,28 @@ def format_pages(pages):
 
     return ", ".join(page_numbers)
 
+def has_document_on_start_page(row, primary_docs):
+    pages = row.get("pages") or []
+
+    # Одна страница может обозначать начало группы документов
+    if len(pages) != 1:
+        return False
+
+    references = get_row_references(row, "ref_page")
+
+    if len(references) < 2:
+        return False
+
+    for reference in references:
+        documents = find_documents_by_reference(
+            reference, primary_docs
+        )
+
+        for document in documents:
+            if document.get("page") == pages[0]:
+                return True
+
+    return False
 
 def check_reference_page(
     row,
@@ -271,6 +293,11 @@ def check_reference_page(
             "отсутствует фактическая страница документа"
         )
         return
+
+    # Последующие документы могут относиться к одной группе
+    if has_document_on_start_page(row, primary_docs):
+        if actual_page > pages[0]:
+            return
 
     add_reference_finding(
         findings,
