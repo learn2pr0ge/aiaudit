@@ -1,3 +1,5 @@
+from pathlib import Path
+
 import pymupdf
 
 from pipeline.ocr import recognize_image_bytes
@@ -32,21 +34,70 @@ def clean_table_rows(raw_rows):
 
 
 # ищет таблицу, извлекает строки, очищает ячейки и сохраняет координаты + словарь с основными хар-ми таблицы
-def extract_page_tables(page, file_stem, doc_name, doc_type, page_num):
+# ищет таблицу, извлекает строки, очищает ячейки и сохраняет координаты + словарь с основными хар-ми таблицы
+def extract_page_tables(
+    page,
+    file_stem,
+    doc_name,
+    doc_type,
+    page_num,
+    enable_tables=True,
+    pdf_path=None,
+    page_idx=None,
+    isolate_tables=False,
+):
     table_blocks = []
     table_boxes = []
-    found_tables = page.find_tables()
+    if not enable_tables:
+        return table_blocks, table_boxes
+
+    if isolate_tables and pdf_path is not None and page_idx is not None:
+        raw_tables = _find_tables_in_subprocess(pdf_path, page_idx)
+        if raw_tables is None:
+            return table_blocks, table_boxes
+        for table_index, item in enumerate(raw_tables):
+            raw_rows = item.get("rows") or []
+            if len(raw_rows) < 2:
+                continue
+            cleaned_rows = clean_table_rows(raw_rows)
+            raw_bbox = tuple(float(c) for c in item["bbox"])
+            rounded_box = [round(c, 1) for c in raw_bbox]
+            table_boxes.append(raw_bbox)
+            table_blocks.append(
+                {
+                    "id": f"{file_stem}:{page_num}:t{table_index}",
+                    "doc": doc_name,
+                    "doc_type": doc_type,
+                    "page": page_num,
+                    "kind": "table",
+                    "bbox": rounded_box,
+                    "rows": cleaned_rows,
+                }
+            )
+        return table_blocks, table_boxes
+
+    try:
+        found_tables = page.find_tables()
+    except Exception as exc:
+        print(f"pdf_text: {doc_name} стр. {page_num}: find_tables пропущен ({exc})")
+        return table_blocks, table_boxes
 
     for table_index, table in enumerate(found_tables.tables):
-        raw_rows = table.extract()
+        try:
+            raw_rows = table.extract()
+        except Exception as exc:
+            print(
+                f"pdf_text: {doc_name} стр. {page_num} таблица {table_index}: "
+                f"extract пропущен ({exc})"
+            )
+            continue
         if not raw_rows or len(raw_rows) < 2:
             continue
 
         cleaned_rows = clean_table_rows(raw_rows)
-        rounded_box = []
-        for coord in table.bbox:
-            rounded_box.append(round(coord, 1))
-        table_boxes.append(tuple(table.bbox))
+        raw_bbox = tuple(float(coord) for coord in table.bbox)
+        rounded_box = [round(coord, 1) for coord in raw_bbox]
+        table_boxes.append(raw_bbox)
         table_blocks.append(
             {
                 "id": f"{file_stem}:{page_num}:t{table_index}",
@@ -118,81 +169,132 @@ def extract_page_images(
 
 # открывает PDF и проходит по страницам: если это скан - отправляет целиком в ocr.py
 # если есть текстовый слой - достает таблицы (extract_page_tables), обычный текст и картинки (extract_page_images)
-def extract_pdf_blocks(pdf_path, doc_type, check_dir):
-    pdf_doc = pymupdf.open(pdf_path)
+def extract_pdf_blocks(pdf_path, doc_type, check_dir, enable_tables=True):
+    pdf_path = Path(pdf_path)
+    check_dir = Path(check_dir)
     doc_name = pdf_path.name
     file_stem = pdf_path.stem
     images_dir = check_dir / "images"
     images_dir.mkdir(parents=True, exist_ok=True)
     all_blocks = []
 
-    for page_idx in range(len(pdf_doc)):
-        page = pdf_doc[page_idx]
-        page_num = page_idx + 1
-        native_text = str(page.get_text("text")).strip()
+    pdf_doc = pymupdf.open(pdf_path)
+    try:
+        for page_idx in range(len(pdf_doc)):
+            page = pdf_doc[page_idx]
+            page_num = page_idx + 1
+            native_text = str(page.get_text("text")).strip()
 
-        # если текстового слоя почти нет, считаем страницу сканом и распознаем целиком
-        if len(native_text) < 50:
-            pixmap = page.get_pixmap(dpi=300)
-            ocr_text = recognize_image_bytes(pixmap.tobytes("png"), psm_mode=6)
-            page_rect = page.rect
-            all_blocks.append(
-                {
-                    "id": f"{file_stem}:{page_num}:s0",
-                    "doc": doc_name,
-                    "doc_type": doc_type,
-                    "page": page_num,
-                    "kind": "scan_ocr",
-                    "bbox": [
-                        round(page_rect.x0, 1),
-                        round(page_rect.y0, 1),
-                        round(page_rect.x1, 1),
-                        round(page_rect.y1, 1),
-                    ],
-                    "text": ocr_text,
-                }
+            if len(native_text) < 50:
+                pixmap = page.get_pixmap(dpi=200)
+                ocr_text = recognize_image_bytes(pixmap.tobytes("png"), psm_mode=6)
+                page_rect = page.rect
+                all_blocks.append(
+                    {
+                        "id": f"{file_stem}:{page_num}:s0",
+                        "doc": doc_name,
+                        "doc_type": doc_type,
+                        "page": page_num,
+                        "kind": "scan_ocr",
+                        "bbox": [
+                            round(float(page_rect.x0), 1),
+                            round(float(page_rect.y0), 1),
+                            round(float(page_rect.x1), 1),
+                            round(float(page_rect.y1), 1),
+                        ],
+                        "text": ocr_text,
+                    }
+                )
+                continue
+
+            if enable_tables:
+                table_blocks, table_boxes = extract_page_tables(
+                    page,
+                    file_stem,
+                    doc_name,
+                    doc_type,
+                    page_num,
+                    enable_tables=enable_tables,
+                    pdf_path=pdf_path,
+                    page_idx=page_idx,
+                    isolate_tables=(doc_type in {"contract", "act"}),
+                )
+            else:
+                table_blocks, table_boxes = [], []
+            all_blocks.extend(table_blocks)
+
+            text_block_index = 0
+            for raw_block in page.get_text("blocks"):
+                if raw_block[6] != 0:
+                    continue
+
+                block_text = str(raw_block[4]).strip()
+                if not block_text:
+                    continue
+
+                text_box = (raw_block[0], raw_block[1], raw_block[2], raw_block[3])
+                if is_box_inside_any_table(text_box, table_boxes):
+                    continue
+
+                rounded_text_box = [round(float(coord), 1) for coord in text_box]
+                all_blocks.append(
+                    {
+                        "id": f"{file_stem}:{page_num}:b{text_block_index}",
+                        "doc": doc_name,
+                        "doc_type": doc_type,
+                        "page": page_num,
+                        "kind": "text",
+                        "bbox": rounded_text_box,
+                        "text": block_text,
+                    }
+                )
+                text_block_index += 1
+
+            image_blocks = extract_page_images(
+                pdf_doc, page, file_stem, doc_name, doc_type, page_num, images_dir
             )
-            continue
-
-        table_blocks, table_boxes = extract_page_tables(
-            page, file_stem, doc_name, doc_type, page_num
-        )
-        all_blocks.extend(table_blocks)
-
-        text_block_index = 0
-        for raw_block in page.get_text("blocks"):
-            # тип блока 0 означает текст, остальные типы пропускаем
-            if raw_block[6] != 0:
-                continue
-
-            block_text = raw_block[4].strip()
-            if not block_text:
-                continue
-
-            text_box = (raw_block[0], raw_block[1], raw_block[2], raw_block[3])
-            if is_box_inside_any_table(text_box, table_boxes):
-                continue
-
-            rounded_text_box = []
-            for coord in text_box:
-                rounded_text_box.append(round(float(coord), 1))
-
-            all_blocks.append(
-                {
-                    "id": f"{file_stem}:{page_num}:b{text_block_index}",
-                    "doc": doc_name,
-                    "doc_type": doc_type,
-                    "page": page_num,
-                    "kind": "text",
-                    "bbox": rounded_text_box,
-                    "text": block_text,
-                }
-            )
-            text_block_index += 1
-
-        image_blocks = extract_page_images(
-            pdf_doc, page, file_stem, doc_name, doc_type, page_num, images_dir
-        )
-        all_blocks.extend(image_blocks)
+            all_blocks.extend(image_blocks)
+    finally:
+        pdf_doc.close()
 
     return all_blocks
+
+
+import json
+import subprocess
+import sys
+
+
+def _find_tables_in_subprocess(pdf_path, page_idx, timeout_sec=15):
+    code = (
+        "import json, sys, pymupdf; "
+        "doc = pymupdf.open(sys.argv[1]); "
+        "page = doc[int(sys.argv[2])]; "
+        "ft = page.find_tables(); "
+        "out = [{'bbox': list(t.bbox), 'rows': t.extract()} for t in ft.tables]; "
+        "print(json.dumps(out, ensure_ascii=False)); "
+        "doc.close()"
+    )
+    try:
+        proc = subprocess.run(
+            [sys.executable, "-B", "-c", code, str(pdf_path), str(page_idx)],
+            capture_output=True,
+            text=True,
+            timeout=timeout_sec,
+            check=False,
+        )
+    except subprocess.TimeoutExpired:
+        print(f"pdf_text: {pdf_path.name} стр. {page_idx + 1}: find_tables timeout")
+        return None
+
+    if proc.returncode != 0:
+        print(
+            f"pdf_text: {pdf_path.name} стр. {page_idx + 1}: "
+            f"find_tables crash (code={proc.returncode})"
+        )
+        return None
+
+    try:
+        return json.loads(proc.stdout.strip() or "[]")
+    except json.JSONDecodeError:
+        return None

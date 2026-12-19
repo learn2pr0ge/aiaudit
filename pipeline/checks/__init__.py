@@ -29,6 +29,6 @@ CHECKS = [
     period_screens,
     ref_page,
     ref_requisites,
-    tz_coverage,
-    qty_consistency
+    # tz_coverage,
+    qty_consistency,
 ]
