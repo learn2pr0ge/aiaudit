@@ -1,7 +1,8 @@
 from pipeline.checks.arithmetic import (
     arith_row,
     arith_total,
-    sum_vs_primary
+    sum_vs_primary,
+    sum_cross_doc
 )
 
 from pipeline.checks.dates import (
@@ -22,6 +23,7 @@ CHECKS = [
     arith_row,
     arith_total,
     sum_vs_primary,
+    sum_cross_doc,
     period_primary,
     period_invoice,
     period_screens,

@@ -580,3 +580,69 @@ def sum_vs_primary(entities, blocks):
 
     return findings
 
+def sum_cross_doc(entities, blocks):
+    findings = []
+
+    invoice = entities.get("invoice") or {}
+    act_totals = entities.get("act_totals") or {}
+
+    invoice_sum = invoice.get("sum")
+    act_sum = act_totals.get("fact")
+
+    # Без обеих итоговых сумм сравнение невозможно
+    if invoice_sum is None or act_sum is None:
+        logger.info(
+            "sum_cross_doc: отсутствует сумма счёта или акта"
+        )
+        return findings
+
+    difference = abs(invoice_sum - act_sum)
+
+    if difference <= ARITHMETIC_TOLERANCE:
+        return findings
+
+    invoice_source_id = invoice.get("src")
+    act_source_id = act_totals.get("src")
+
+    invoice_block = find_block(blocks, invoice_source_id)
+    act_block = find_block(blocks, act_source_id)
+
+    # Расхождение должно подтверждаться обоими документами
+    if invoice_block is None or act_block is None:
+        logger.warning(
+            "sum_cross_doc: не найдены подтверждающие источники"
+        )
+        return findings
+
+    finding = {
+        "id": "sum_cross_doc-1",
+        "check": "sum_cross_doc",
+        "category": "Расчёты",
+        "title": "Сумма счёта не совпадает с итогом акта",
+        "explanation": (
+            f"В счёте указано {invoice_sum:.2f} руб., "
+            f"в акте — {act_sum:.2f} руб. "
+            f"Расхождение составляет {difference:.2f} руб."
+        ),
+        "severity": "high",
+        "confidence": 0.95,
+        "manual_review": False,
+        "sources": [
+            {
+                "src": invoice_source_id,
+                "doc": invoice_block.get("doc"),
+                "page": invoice_block.get("page"),
+                "quote": str(invoice_sum)
+            },
+            {
+                "src": act_source_id,
+                "doc": act_block.get("doc"),
+                "page": act_block.get("page"),
+                "quote": str(act_sum)
+            }
+        ]
+    }
+
+    findings.append(finding)
+
+    return findings
