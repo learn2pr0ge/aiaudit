@@ -245,6 +245,18 @@ def has_document_on_start_page(row, primary_docs):
             reference, primary_docs
         )
 
+        # Бухгалтерская справка может не иметь номера
+        reference_text = reference.get("raw", "").lower()
+
+        if reference.get("date") and "бухгалтерская справка" in reference_text:
+            for document in primary_docs:
+                if (
+                    document.get("type") == "accounting_note"
+                    and document.get("page") == pages[0]
+                    and document.get("date") == reference.get("date")
+                ):
+                    return True
+
         for document in documents:
             if document.get("page") == pages[0]:
                 return True
