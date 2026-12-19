@@ -1,9 +1,10 @@
 import json
 import re
 import sys
-from pathlib import Path
 from calendar import monthrange
+from pathlib import Path
 
+from pipeline.primary_docs import collect_primary_docs, merge_primary_docs
 from pipeline.regex_utils import (
     extract_all_dates,
     extract_contract_header,
@@ -20,7 +21,7 @@ from pipeline.tables import (
     parse_fin_tables,
 )
 from pipeline.tz import extract_tz_items
-from pipeline.primary_docs import collect_primary_docs, merge_primary_docs
+
 
 # извлекаем фактический период оказания услуг из текста акта
 def extract_act_period(blocks):
@@ -36,11 +37,49 @@ def extract_act_period(blocks):
     return {"from": None, "to": None, "src": None}
 
 
+# запасное извлечение периода из пунктов ТЗ (например, сроки проведения выставки)
+def extract_period_from_tz(tz_items, contract_date=None):
+    for item in tz_items or []:
+        title_low = str(item.get("title") or "").lower().replace("ё", "е")
+        text = str(item.get("text") or "")
+        text_low = text.lower().replace("ё", "е")
+
+        if not any(
+            kw in title_low or kw in text_low
+            for kw in (
+                "сроки проведения",
+                "срок проведения",
+                "период проведения",
+                "сроки оказания",
+            )
+        ):
+            continue
+
+        found_dates = extract_all_dates(text, None, None)
+        iso_dates = [
+            d["value"] for d in found_dates if d.get("value") and len(d["value"]) == 10
+        ]
+
+        if contract_date:
+            # отсекаем опечатки прошлых лет в тексте ТЗ (например, 2025 вместо 2026)
+            filtered = [d for d in iso_dates if d >= contract_date]
+            if filtered:
+                iso_dates = filtered
+
+        if len(iso_dates) >= 2:
+            return {
+                "from": min(iso_dates),
+                "to": max(iso_dates),
+                "src": item.get("src"),
+            }
+
+    return {"from": None, "to": None, "src": None}
+
+
 # определяем тип первичного документа по ключевым словам на странице
 def detect_primary_doc_type(lower_text):
     if "табель" in lower_text and re.search(
-        r"уч[её]та\s+рабочего\s+времени",
-        lower_text
+        r"уч[её]та\s+рабочего\s+времени", lower_text
     ):
         return "timesheet"
     if "бухгалтерская справка" in lower_text:
@@ -75,6 +114,7 @@ def extract_primary_doc_number(page_text):
         return num_match.group(1).strip()
     return None
 
+
 # Извлекаем период с названиями месяцев
 def extract_text_period(page_text):
     months = {
@@ -95,7 +135,7 @@ def extract_text_period(page_text):
     period_matches = re.findall(
         r"с\s+(\d{1,2})\s+([а-яё]+)\s+"
         r"по\s+(\d{1,2})\s+([а-яё]+)\s+(\d{4})",
-        page_text.lower()
+        page_text.lower(),
     )
 
     periods = []
@@ -144,7 +184,7 @@ def extract_text_period(page_text):
         r"\bза\s+([а-яё]+)"
         r"(?:\s*[-–—]\s*([а-яё]+))?"
         r"\s+(\d{4})",
-        page_text.lower()
+        page_text.lower(),
     )
 
     for month_match in month_matches:
@@ -172,6 +212,7 @@ def extract_text_period(page_text):
 
     return periods
 
+
 # извлекаем период из первичного документа и ставим даты по возрастанию
 def extract_primary_doc_period(page_text):
     date_from, date_to = extract_period_range(page_text)
@@ -191,8 +232,7 @@ def extract_primary_doc_period(page_text):
         # В табелях границы периода могут находиться в соседних ячейках
     if detect_primary_doc_type(page_text.lower()) == "timesheet":
         period_match = re.search(
-            r"\b(\d{2}\.\d{2}\.\d{4})\s+(\d{2}\.\d{2}\.\d{4})\b",
-            page_text
+            r"\b(\d{2}\.\d{2}\.\d{4})\s+(\d{2}\.\d{2}\.\d{4})\b", page_text
         )
 
         if period_match:
@@ -203,6 +243,7 @@ def extract_primary_doc_period(page_text):
                 return [start_date, end_date]
 
     return []
+
 
 # Определяем дату документа, исключая служебные даты ЭП
 def extract_primary_doc_date(page_text):
@@ -240,19 +281,15 @@ def extract_primary_doc_date(page_text):
         if date_value not in unique_dates:
             unique_dates.append(date_value)
 
-
     # Повторяющаяся дата в банковской форме вероятнее относится к платежу
     if detect_primary_doc_type(document_text.lower()) == "payment_order":
         for date_value in unique_dates:
             formatted_date = (
-                date_value[8:10] + "."
-                + date_value[5:7] + "."
-                + date_value[:4]
+                date_value[8:10] + "." + date_value[5:7] + "." + date_value[:4]
             )
 
             if document_text.count(formatted_date) >= 2:
                 return date_value
-
 
     # При наличии более двух уникальных дат выбираем наиболее позднюю
     if len(unique_dates) > 2:
@@ -269,6 +306,7 @@ def extract_primary_doc_date(page_text):
         return parse_iso_date(date_match.group(1))
 
     return None
+
 
 # собираем реквизиты первичных документов со страниц 3+ финансового отчета
 def extract_primary_docs(blocks):
@@ -371,6 +409,10 @@ def extract_check(check_dir):
     contract_info = extract_contract_header(blocks)
     period_info = extract_act_period(blocks)
     tz_items = extract_tz_items(blocks)
+    if not period_info.get("from") or not period_info.get("to"):
+        tz_period = extract_period_from_tz(tz_items, contract_info.get("date"))
+        if tz_period.get("from") and tz_period.get("to"):
+            period_info = tz_period
     calc_rows, calc_total = parse_calculation_tables(blocks)
     act_rows, act_totals = parse_act_tables(blocks)
     invoice_info = extract_invoice_info(blocks)
