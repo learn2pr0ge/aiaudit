@@ -492,6 +492,61 @@ def check_document_date(
     )
 
 
+def check_timesheet_reference(row, primary_docs, blocks, findings):
+    pages = row.get("pages") or []
+
+    if not pages:
+        return
+
+    for document_ref in row.get("docs") or []:
+        match = re.search(
+            r"табель\s+уч[её]та\s+рабочего\s+времени\s+"
+            r"(?:№\s*)?([\w]+-\s*\d+)\s+от\s+"
+            r"(\d{1,2}\.\d{1,2}\.(?:\d{4}|\d{2}))\b",
+            document_ref,
+            re.IGNORECASE
+        )
+
+        if match is None:
+            continue
+
+        reference = {
+            "number": normalize_number(match.group(1)),
+            "date": parse_reference_date(match.group(2)),
+            "raw": match.group(0)
+        }
+
+        matching_documents = []
+
+        # Сопоставляем табель по типу, дате и расположению
+        for document in primary_docs:
+            if document.get("type") != "timesheet":
+                continue
+
+            if document.get("date") != reference["date"]:
+                continue
+
+            document_page = document.get("page")
+
+            if document_page in pages:
+                matching_documents.append(document)
+            elif has_document_on_start_page(row, primary_docs):
+                if document_page == pages[0] + 1:
+                    matching_documents.append(document)
+
+        # Не сравниваем реквизиты при неоднозначном сопоставлении
+        if len(matching_documents) != 1:
+            continue
+
+        check_document_number(
+            row,
+            reference,
+            matching_documents[0],
+            blocks,
+            findings
+        )
+
+
 def ref_requisites(entities, blocks):
     findings = []
 
@@ -506,6 +561,13 @@ def ref_requisites(entities, blocks):
         return findings
 
     for row in fin_rows:
+        check_timesheet_reference(
+            row,
+            primary_docs,
+            blocks,
+            findings
+        )
+
         references = get_row_references(
             row,
             "ref_requisites"
