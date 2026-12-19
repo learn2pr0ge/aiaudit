@@ -1,21 +1,7 @@
-from pipeline.checks.arithmetic import (
-    arith_row,
-    arith_total,
-    sum_vs_primary
-)
-
-from pipeline.checks.dates import (
-    period_primary,
-    period_invoice,
-    period_screens
-)
-
-from pipeline.checks.refs import (
-    ref_page,
-    ref_requisites
-)
-
-from pipeline.checks.semantic import tz_coverage, qty_consistency
+from pipeline.checks.arithmetic import arith_row, arith_total, sum_vs_primary
+from pipeline.checks.dates import period_invoice, period_primary, period_screens
+from pipeline.checks.refs import ref_page, ref_requisites
+from pipeline.checks.semantic import qty_consistency, tz_coverage
 
 # Реестр реализованных проверок
 CHECKS = [
@@ -27,6 +13,6 @@ CHECKS = [
     period_screens,
     ref_page,
     ref_requisites,
-    tz_coverage,
-    qty_consistency
+    # tz_coverage,
+    qty_consistency,
 ]

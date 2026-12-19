@@ -10,19 +10,29 @@ from pipeline.render import render_pdf_pages
 # сохраняет страницы в PNG (render.py) и собирает все текстовые блоки,
 # таблицы и результаты OCR (pdf_text.py) в единый файл blocks.json
 def parse_check(check_dir):
+    check_dir = Path(check_dir)
     meta_path = check_dir / "meta.json"
     meta = json.loads(meta_path.read_text(encoding="utf-8"))
 
     pages_dir = check_dir / "pages"
+    pages_dir.mkdir(parents=True, exist_ok=True)
     all_blocks = []
 
     for doc_info in meta["files"]:
         pdf_path = check_dir / doc_info["file_name"]
         doc_type = doc_info["doc_type"]
+        print(f"parse_check: рендер {pdf_path.name} ({doc_type})", flush=True)
 
         render_pdf_pages(pdf_path, pages_dir, dpi=150)
 
-        doc_blocks = extract_pdf_blocks(pdf_path, doc_type, check_dir)
+        print(f"parse_check: разбор блоков {pdf_path.name}", flush=True)
+        enable_tables = True
+        doc_blocks = extract_pdf_blocks(
+            pdf_path,
+            doc_type,
+            check_dir,
+            enable_tables=enable_tables,
+        )
         all_blocks.extend(doc_blocks)
 
     blocks_path = check_dir / "blocks.json"
@@ -32,6 +42,10 @@ def parse_check(check_dir):
 
 
 if __name__ == "__main__":
+    if len(sys.argv) < 2:
+        raise SystemExit(
+            "Укажите путь к папке проверки: python -m pipeline.parse <dir>"
+        )
     upload_folder = Path(sys.argv[1])
     result_path = parse_check(upload_folder)
     print(f"Блоки сохранены в {result_path}")
