@@ -228,6 +228,40 @@ def format_pages(pages):
 
     return ", ".join(page_numbers)
 
+def has_document_on_start_page(row, primary_docs):
+    pages = row.get("pages") or []
+
+    # Одна страница может обозначать начало группы документов
+    if len(pages) != 1:
+        return False
+
+    references = get_row_references(row, "ref_page")
+
+    if len(references) < 2:
+        return False
+
+    for reference in references:
+        documents = find_documents_by_reference(
+            reference, primary_docs
+        )
+
+        # Бухгалтерская справка может не иметь номера
+        reference_text = reference.get("raw", "").lower()
+
+        if reference.get("date") and "бухгалтерская справка" in reference_text:
+            for document in primary_docs:
+                if (
+                    document.get("type") == "accounting_note"
+                    and document.get("page") == pages[0]
+                    and document.get("date") == reference.get("date")
+                ):
+                    return True
+
+        for document in documents:
+            if document.get("page") == pages[0]:
+                return True
+
+    return False
 
 def check_reference_page(
     row,
@@ -271,6 +305,11 @@ def check_reference_page(
             "отсутствует фактическая страница документа"
         )
         return
+
+    # Последующие документы могут относиться к одной группе
+    if has_document_on_start_page(row, primary_docs):
+        if actual_page > pages[0]:
+            return
 
     add_reference_finding(
         findings,
@@ -453,6 +492,61 @@ def check_document_date(
     )
 
 
+def check_timesheet_reference(row, primary_docs, blocks, findings):
+    pages = row.get("pages") or []
+
+    if not pages:
+        return
+
+    for document_ref in row.get("docs") or []:
+        match = re.search(
+            r"табель\s+уч[её]та\s+рабочего\s+времени\s+"
+            r"(?:№\s*)?([\w]+-\s*\d+)\s+от\s+"
+            r"(\d{1,2}\.\d{1,2}\.(?:\d{4}|\d{2}))\b",
+            document_ref,
+            re.IGNORECASE
+        )
+
+        if match is None:
+            continue
+
+        reference = {
+            "number": normalize_number(match.group(1)),
+            "date": parse_reference_date(match.group(2)),
+            "raw": match.group(0)
+        }
+
+        matching_documents = []
+
+        # Сопоставляем табель по типу, дате и расположению
+        for document in primary_docs:
+            if document.get("type") != "timesheet":
+                continue
+
+            if document.get("date") != reference["date"]:
+                continue
+
+            document_page = document.get("page")
+
+            if document_page in pages:
+                matching_documents.append(document)
+            elif has_document_on_start_page(row, primary_docs):
+                if document_page == pages[0] + 1:
+                    matching_documents.append(document)
+
+        # Не сравниваем реквизиты при неоднозначном сопоставлении
+        if len(matching_documents) != 1:
+            continue
+
+        check_document_number(
+            row,
+            reference,
+            matching_documents[0],
+            blocks,
+            findings
+        )
+
+
 def ref_requisites(entities, blocks):
     findings = []
 
@@ -467,6 +561,13 @@ def ref_requisites(entities, blocks):
         return findings
 
     for row in fin_rows:
+        check_timesheet_reference(
+            row,
+            primary_docs,
+            blocks,
+            findings
+        )
+
         references = get_row_references(
             row,
             "ref_requisites"
