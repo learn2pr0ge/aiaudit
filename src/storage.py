@@ -77,15 +77,10 @@ def create_meta(check_id, title, files_info):
         "created_at": datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
         "files": files_info,
     }
-    # проверка есть ли такой файл
+    # open в режиме "w" перезапишет файл, если он уже существует
     meta_path = os.path.join(UPLOAD_FOLDER, check_id, "meta.json")
-    if os.path.exists(meta_path):
-        os.remove(meta_path)
-        with open(meta_path, "w", encoding='utf-8') as meta_file:
-            json.dump(meta, meta_file, ensure_ascii=False, indent=2)
-    else:
-        with open(meta_path, "w", encoding='utf-8') as meta_file:
-            json.dump(meta, meta_file, ensure_ascii=False, indent=2)
+    with open(meta_path, "w", encoding='utf-8') as meta_file:
+        json.dump(meta, meta_file, ensure_ascii=False, indent=2)
 
     return meta
 
@@ -107,9 +102,13 @@ def get_all_checks():
         return checks
     # вывод всех проверок
     for check_id in os.listdir(UPLOAD_FOLDER):
+        # в папке uploads могут лежать посторонние файлы, берём только папки проверок
+        check_folder = os.path.join(UPLOAD_FOLDER, check_id)
+        if not os.path.isdir(check_folder):
+            continue
         try:
             meta = load_meta(check_id)
-        except FileNotFoundError:
+        except (FileNotFoundError, json.JSONDecodeError):
             continue
         checks.append(meta)
     checks.reverse()

@@ -618,3 +618,43 @@ def period_screens(entities, blocks):
         )
 
     return findings
+
+import re
+
+
+# ищем невозможное время с тремя и более цифрами в минутах, например 12:200.
+# Две цифры минут не берём: это часто ошибки OCR, а не ошибки в отчёте
+def bad_datetime(entities, blocks):
+    findings = []
+
+    for block in blocks:
+        if block.get("doc_type") != "content_report":
+            continue
+
+        block_text = block.get("text", "") or ""
+
+        for match in re.finditer(r"\b(\d{1,2}):(\d{3,})\b", block_text):
+            bad_time = match.group(0)
+
+            source = create_source(blocks, block.get("id"), bad_time)
+            if source is None:
+                continue
+
+            finding = {
+                "id": f"bad_datetime-{len(findings) + 1}",
+                "check": "bad_datetime",
+                "category": "Даты и период",
+                "title": "Некорректное время в содержательном отчёте",
+                "explanation": (
+                    f"В содержательном отчёте указано время {bad_time}. "
+                    f"Минуты не могут содержать больше двух цифр."
+                ),
+                "severity": "medium",
+                "confidence": 0.9,
+                "manual_review": False,
+                "sources": [source]
+            }
+
+            findings.append(finding)
+
+    return findings

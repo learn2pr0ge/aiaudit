@@ -124,18 +124,48 @@ def extract_primary_doc(page_text, page, src):
     }
 
 
+# берём текст блока, а у таблиц склеиваем ячейки:
+# сканы табеля и справки попадают в таблицы, их текст лежит в rows
+def block_text_with_table(block):
+    if block.get("text"):
+        return block["text"]
+
+    if block.get("kind") != "table":
+        return ""
+
+    cell_parts = []
+    for row in block.get("rows", []):
+        for cell in row:
+            if cell:
+                cell_parts.append(cell)
+    return "\n".join(cell_parts)
+
+
 def get_page_text(blocks, page):
-    # склеиваем весь текст одной страницы финотчёта
-    page_text = ""
+    # склеиваем текст одной страницы финотчёта
+    text_parts = []
+    table_parts = []
     first_src = None
+
     for block in blocks:
         if block["doc_type"] != "fin_report" or block["page"] != page:
             continue
-        if not block.get("text"):
-            continue
         if first_src is None:
             first_src = block["id"]
-        page_text = page_text + block["text"] + "\n"
+        if block.get("text"):
+            text_parts.append(block["text"])
+        else:
+            table_text = block_text_with_table(block)
+            if table_text:
+                table_parts.append(table_text)
+
+    page_text = "\n".join(text_parts)
+
+    # Если обычного текста почти нет, страница — скан-таблица,
+    # берём текст из ячеек таблицы
+    if len(page_text.strip()) < 40:
+        page_text = "\n".join(table_parts)
+
     return page_text, first_src
 
 

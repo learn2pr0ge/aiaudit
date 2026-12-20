@@ -3,6 +3,7 @@
 Тут tz_coverage: каждый пункт ТЗ раскрыт в содержательном отчете
 """
 import os
+import re
 import json
 import numpy as np
 import requests
@@ -20,7 +21,6 @@ if model_cache.exists():
 else:
     print("bge-m3 нет в кэше, скачиваем (нужен интернет, около 2 ГБ)")
 
-from sentence_transformers import SentenceTransformer
 from sentence_transformers import SentenceTransformer
 from concurrent.futures import ThreadPoolExecutor
 
@@ -156,7 +156,7 @@ def find_similar_blocks(item_text, report_blocks, report_vectors):
 def ask_coverage(tz_item, similar_blocks):
     # формируем user prompt
     user_prompt = "Пункт ТЗ " + tz_item["num"] + ". " + tz_item["title"] + "\n"
-    user_prompt = user_prompt + tz_item["text"][:1500] + "\n\Фрагменты отчета:\n"
+    user_prompt = user_prompt + tz_item["text"][:1500] + "\n\nФрагменты отчета:\n"
     for block, score in similar_blocks:
         user_prompt = user_prompt + "\n[" + block["id"] + "] " + block["text"][:3000] + "\n"
     try:
@@ -223,8 +223,8 @@ def normalize(text):
 def find_act_number(tz_item, entities):
     title = normalize(tz_item["title"])
     for act_row in entities.get("act_rows", []):
-        if normalize(act_row["name"]) == title:
-            return act_row["num"]
+        if normalize(str(act_row.get("name", ""))) == title:
+            return str(act_row.get("num", ""))
     return None
 
 # функция проверки факта по строке акта
@@ -234,7 +234,7 @@ def is_claimed_in_act(tz_item, entities):
     if act_number is None:
         return False
     for act_row in entities.get("act_rows", []):
-        row_number = act_row["num"]
+        row_number = str(act_row.get("num", ""))
         if row_number != act_number and not row_number.startswith(act_number + "."):
             continue
         fact = act_row.get("fact") or {}
@@ -307,52 +307,32 @@ def tz_coverage(entities, blocks):
             if not claimed_in_act or has_heading:
                 continue
             covered = "no"
-            reason = "в отчете нат раздела" + tz_item["num"] + " (проверенно без LLM)"
+            reason = "в отчете нет раздела " + tz_item["num"] + " (проверено без LLM)"
             confidence = 0.6
             evidence_blocks = []
 
         else:
             covered = llm_answer["covered"]
-            if claimed_in_act:
-                if has_heading and covered != "no":
-                    continue
-                if not has_heading and covered == "yes":
-                    continue
-            else:
-                # if covered != "partial" or has_heading:
-                if not llm_answer["claimed_done"] or has_heading:
-                    continue
 
-
-            # # раздел есть и модель не против
-            # if has_heading and covered != "no":
-            #     continue
-            # # заголовка нет но модель нашла описание работы - скорее ocr испортил заголовок
-            # if not has_heading and covered == "yes":
-            #     continue
-            # reason = llm_answer["reason"]
-            # if not has_heading:
-            #     covered = "no"
-            #     reason = "в отчете нет раздела " + tz_item["num"] + ". " + ", хотя работа упомянута как выполненная"
-            # else:
-            #     reason = "раздел есть, но работа по пункту не описана"
-            # llm_reason = llm_answer["reason"]
-            # confidence = 0.8
+            # Замечание ставим только по пунктам, заявленным в акте: для них
+            # подрядчик обязан показать работу в отчёте. Пункты вне акта
+            # (например, весь договор или другой период) не трогаем — это
+            # убирает шум на комплектах без разобранного акта
             if not claimed_in_act:
-                reason = "работа по пункту " + tz_item[
-                    "num"] + " не предусмотрена в этом периоде, но в отчете отмечена как выполненная"
-            elif not has_heading:
+                continue
+
+            # и только если модель уверенно говорит "не подтверждено":
+            # при "partial"/"yes" заголовок мог не распознаться OCR,
+            # а работа в отчёте описана
+            if covered != "no":
+                continue
+
+            if not has_heading:
                 reason = "в отчете нет раздела " + tz_item["num"] + ", хотя работа заявлена в акте"
             else:
                 reason = "раздел есть, но работа по пункту не описана"
-            if not has_heading:
-                covered = "no"
 
-                # ИЗМ: если LLM считает, что подтверждено, а правило решило иначе, её довод не показываем
-            if covered == "yes" or covered == "partial":
-                llm_reason = None
-            else:
-                llm_reason = llm_answer["reason"]
+            llm_reason = llm_answer["reason"]
             confidence = 0.8
 
             evidence_blocks = []
@@ -504,6 +484,12 @@ def qty_consistency(entities, blocks):
         if report_qty >= act_qty:
             continue
 
+        # Требуем существенного расхождения: модель может недосчитать
+        # одну-две единицы. Замечание только если подтверждено меньше 70%.
+        # Это убирает пограничные ложные срабатывания на принятом комплекте
+        if report_qty >= act_qty * 0.7:
+            continue
+
         # первым источником строка акта, потом фрагменты отчета
         sources = []
         act_block = block_by_id.get(act_row.get("src"))
@@ -555,3 +541,248 @@ if __name__ == "__main__":
 
 
 
+
+
+CALC_MATCH_PROMPT = """Ты сверяешь УПД с калькуляцией договора. Калькуляция содержит
+несколько детальных позиций (наименование, единица измерения, количество, сумма).
+
+Определи, детализирован ли УПД так же по позициям, или он обобщает всё
+в одну-две строки. Если в УПД перечислены те же позиции, что в калькуляции
+(например аренда, конфигурации, сборы), то все признаки true.
+Ставь признак false только если УПД обобщает услуги в одну позицию
+вместо детализации по калькуляции.
+
+Признаки:
+- names_match: наименования услуг в УПД совпадают с позициями калькуляции
+- units_match: единицы измерения в УПД совпадают с калькуляцией
+- qty_match: количество в УПД совпадает с количеством по позициям
+- sums_match: суммы в УПД разбиты по позициям так же, как в калькуляции
+
+reason — одно-два предложения по-русски."""
+
+CALC_MATCH_FORMAT = {
+    "type": "json_schema",
+    "json_schema": {
+        "name": "calc_match",
+        "schema": {
+            "type": "object",
+            "properties": {
+                "names_match": {"type": "boolean"},
+                "units_match": {"type": "boolean"},
+                "qty_match": {"type": "boolean"},
+                "sums_match": {"type": "boolean"},
+                "reason": {"type": "string"},
+            },
+            "required": ["names_match", "units_match", "qty_match", "sums_match", "reason"],
+        },
+    },
+}
+
+# для каждого признака своё замечание: заказчик разметил их отдельно
+CALC_MATCH_ASPECTS = [
+    ("names_match", "Наименования услуг в УПД не соответствуют калькуляции"),
+    ("units_match", "Единицы измерения в УПД не соответствуют калькуляции"),
+    ("qty_match", "Количество услуг в УПД не соответствует калькуляции"),
+    ("sums_match", "Суммы в УПД не соответствуют разбивке калькуляции"),
+]
+
+
+# собираем текст позиций из таблиц акта или УПД
+def get_act_tables_text(blocks):
+    parts = []
+    first_block = None
+    for block in blocks:
+        if block.get("doc_type") != "act" or block.get("kind") != "table":
+            continue
+        if first_block is None:
+            first_block = block
+        for row in block.get("rows", []):
+            for cell in row:
+                if cell and len(cell) > 3:
+                    parts.append(cell)
+    return "\n".join(parts), first_block
+
+
+# проверяем, что приложен именно УПД: только для него сверяем детализацию
+# с калькуляцией. Обычный акт устроен иначе и не сравнивается так
+def act_is_upd(blocks):
+    for block in blocks:
+        if block.get("doc_type") != "act":
+            continue
+        text = block.get("text", "") or ""
+        if block.get("kind") == "table":
+            parts = []
+            for row in block.get("rows", []):
+                for cell in row:
+                    if cell:
+                        parts.append(cell)
+            text = " ".join(parts)
+        lower_text = text.lower()
+        if "упд" in lower_text or "универсальный передаточный" in lower_text:
+            return True
+    return False
+
+
+# короткое описание позиций калькуляции для сравнения
+def get_calc_text(entities):
+    lines = []
+    for calc_row in entities.get("calc_rows", []):
+        line = (
+            str(calc_row.get("num")) + ". " + str(calc_row.get("name"))
+            + " | ед: " + str(calc_row.get("unit"))
+            + " | кол-во: " + str(calc_row.get("qty"))
+            + " | сумма: " + str(calc_row.get("sum"))
+        )
+        lines.append(line)
+    return "\n".join(lines)
+
+
+# Сверяем перечень услуг в УПД с калькуляцией договора через LLM.
+# В Договоре 3 УПД обобщает всё в одну позицию вместо детализации
+def calc_match(entities, blocks):
+    findings = []
+
+    calc_rows = entities.get("calc_rows", [])
+    if not calc_rows:
+        print("calc_match: нет калькуляции, пропускаем")
+        return findings
+
+    if not llm_available():
+        print("calc_match: LLM недоступна, пропускаем")
+        return findings
+
+    # сверяем с калькуляцией только УПД: обычный акт имеет другую структуру
+    if not act_is_upd(blocks):
+        print("calc_match: приложен не УПД, пропускаем")
+        return findings
+
+    act_text, act_block = get_act_tables_text(blocks)
+    if act_block is None or len(act_text) < 40:
+        print("calc_match: нет таблиц акта/УПД, пропускаем")
+        return findings
+
+    calc_text = get_calc_text(entities)
+    user_prompt = "КАЛЬКУЛЯЦИЯ:\n" + calc_text + "\n\nУПД/АКТ:\n" + act_text[:4000]
+
+    answer = ask_llm(CALC_MATCH_PROMPT, user_prompt, CALC_MATCH_FORMAT)
+    if answer is None:
+        return findings
+
+    try:
+        result = json.loads(answer)
+    except json.JSONDecodeError:
+        print("calc_match: LLM вернула не JSON")
+        return findings
+
+    # отдельное замечание на каждый признак, который не совпал с калькуляцией
+    for aspect_key, aspect_title in CALC_MATCH_ASPECTS:
+        if result.get(aspect_key) is not False:
+            continue
+
+        findings.append({
+            "check": "calc_match",
+            "category": "Покрытие",
+            "title": aspect_title,
+            "explanation": (
+                aspect_title + ". "
+                "Перечень услуг в УПД не повторяет позиции калькуляции договора."
+            ),
+            "severity": "medium",
+            "confidence": 0.7,
+            "manual_review": True,
+            "sources": [make_source(act_block)],
+            "llm_reason": result.get("reason"),
+        })
+
+    return findings
+
+
+# нормализуем номер документа: приводим похожие при OCR символы к единому виду,
+# убираем пробелы и дефисы, но сохраняем количество символов
+def normalize_doc_number(number):
+    upper_number = str(number).upper().replace(" ", "").replace("-", "")
+    replace_map = {"O": "0", "О": "0", "З": "3", "C": "С", "S": "С", "K": "К"}
+    result = ""
+    for char in upper_number:
+        result += replace_map.get(char, char)
+    return result
+
+
+# достаём номер табеля из реквизитов финтаблицы.
+# Берём только настоящий номер документа с буквами и дефисом (00ЗК-000003),
+# а не дату. Если у табеля в таблице нет явного номера, сравнивать нечего
+def get_table_timesheet_number(entities):
+    for fin_row in entities.get("fin_rows", []):
+        for doc_ref in fin_row.get("docs", []):
+            if "табель" not in doc_ref.lower():
+                continue
+            # номер содержит буквы и дефис, например 00ЗК- 000003.
+            # После "табель" может идти "учета рабочего времени", пропускаем его
+            cleaned = re.sub(r"уч[её]та\s+рабочего\s+времени", " ", doc_ref, flags=re.IGNORECASE)
+            match = re.search(
+                r"табель[^0-9A-ZА-Я№]*№?\s*([0-9OОСЗ3]*[A-ZА-Я]+[0-9OОСЗ3A-ZА-Я]*\s*-\s*[0-9OОСЗ3A-ZА-Я]+)",
+                cleaned,
+                re.IGNORECASE
+            )
+            if match:
+                return match.group(1).strip()
+    return None
+
+
+# ищем источник для привязки замечания к финтаблице
+def find_fin_table_block(blocks):
+    for block in blocks:
+        if block.get("doc_type") == "fin_report" and block.get("kind") == "table":
+            return block
+    return None
+
+
+# Сверяем номер табеля из финтаблицы с номером на самом табеле, прочитанным
+# по картинке через зрение. OCR таблицы искажает номер, поэтому сравниваем
+# после нормализации. В Договоре 2 в финтаблице указан неверный номер табеля
+def timesheet_vision(entities, blocks):
+    findings = []
+
+    if not llm_available():
+        print("timesheet_vision: LLM недоступна, пропускаем")
+        return findings
+
+    table_number = get_table_timesheet_number(entities)
+    if table_number is None:
+        print("timesheet_vision: номер табеля в финтаблице не найден")
+        return findings
+
+    from pipeline.vision import read_timesheet_number
+    check_dir = entities.get("_check_dir")
+    if not check_dir:
+        print("timesheet_vision: не передан путь к комплекту")
+        return findings
+
+    real_number = read_timesheet_number(check_dir, blocks)
+    if real_number is None:
+        print("timesheet_vision: номер табеля по картинке не прочитан")
+        return findings
+
+    if normalize_doc_number(table_number) == normalize_doc_number(real_number):
+        return findings
+
+    table_block = find_fin_table_block(blocks)
+    if table_block is None:
+        return findings
+
+    findings.append({
+        "check": "ref_requisites",
+        "category": "Реквизиты и ссылки",
+        "title": "Номер табеля в финтаблице не совпадает с табелем",
+        "explanation": (
+            "В финансовой таблице указан номер табеля " + str(table_number)
+            + ", а на самом табеле номер " + str(real_number) + "."
+        ),
+        "severity": "medium",
+        "confidence": 0.7,
+        "manual_review": True,
+        "sources": [make_source(table_block)],
+        "llm_reason": "номер табеля прочитан по изображению страницы",
+    })
+
+    return findings

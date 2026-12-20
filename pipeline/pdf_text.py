@@ -63,6 +63,15 @@ def extract_page_tables(
             raw_bbox = tuple(float(c) for c in item["bbox"])
             rounded_box = [round(c, 1) for c in raw_bbox]
             table_boxes.append(raw_bbox)
+
+            # рамки строк из подпроцесса, округляем так же
+            row_boxes = []
+            for box in item.get("row_boxes") or []:
+                if box is None:
+                    row_boxes.append(None)
+                else:
+                    row_boxes.append([round(float(c), 1) for c in box])
+
             table_blocks.append(
                 {
                     "id": f"{file_stem}:{page_num}:t{table_index}",
@@ -72,6 +81,7 @@ def extract_page_tables(
                     "kind": "table",
                     "bbox": rounded_box,
                     "rows": cleaned_rows,
+                    "row_boxes": row_boxes,
                 }
             )
         return table_blocks, table_boxes
@@ -98,6 +108,11 @@ def extract_page_tables(
         raw_bbox = tuple(float(coord) for coord in table.bbox)
         rounded_box = [round(coord, 1) for coord in raw_bbox]
         table_boxes.append(raw_bbox)
+
+        # запоминаем рамку каждой строки таблицы, чтобы потом подсветить
+        # конкретную строку, а не всю таблицу целиком
+        row_boxes = extract_row_boxes(table)
+
         table_blocks.append(
             {
                 "id": f"{file_stem}:{page_num}:t{table_index}",
@@ -107,10 +122,22 @@ def extract_page_tables(
                 "kind": "table",
                 "bbox": rounded_box,
                 "rows": cleaned_rows,
+                "row_boxes": row_boxes,
             }
         )
 
     return table_blocks, table_boxes
+
+
+# собираем рамки отдельных строк таблицы в координатах PDF
+def extract_row_boxes(table):
+    row_boxes = []
+    for row in table.rows:
+        if row.bbox is None:
+            row_boxes.append(None)
+            continue
+        row_boxes.append([round(float(coord), 1) for coord in row.bbox])
+    return row_boxes
 
 
 # находит все картинки на странице, измеряет реальный размер, прогоняет через recognize_image_bytes
@@ -271,7 +298,9 @@ def _find_tables_in_subprocess(pdf_path, page_idx, timeout_sec=15):
         "doc = pymupdf.open(sys.argv[1]); "
         "page = doc[int(sys.argv[2])]; "
         "ft = page.find_tables(); "
-        "out = [{'bbox': list(t.bbox), 'rows': t.extract()} for t in ft.tables]; "
+        "out = [{'bbox': list(t.bbox), 'rows': t.extract(), "
+        "'row_boxes': [list(r.bbox) if r.bbox else None for r in t.rows]} "
+        "for t in ft.tables]; "
         "print(json.dumps(out, ensure_ascii=False)); "
         "doc.close()"
     )

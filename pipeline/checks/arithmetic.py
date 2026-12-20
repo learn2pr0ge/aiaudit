@@ -2,6 +2,8 @@ from datetime import datetime
 import logging
 import re
 
+from pipeline.regex_utils import parse_number
+
 logger = logging.getLogger(__name__)
 
 ARITHMETIC_TOLERANCE = 1.0
@@ -45,6 +47,16 @@ def check_row(row, values, blocks, title, finding_number):
         )
         return None
 
+    row_source = {
+        "src": source_id,
+        "doc": source_block.get("doc"),
+        "page": source_block.get("page"),
+        "quote": str(actual_sum)
+    }
+    # подсвечиваем конкретную строку таблицы, если есть её рамка
+    if row.get("bbox"):
+        row_source["bbox"] = row.get("bbox")
+
     finding = {
         "id": f"arith_row-{finding_number}",
         "check": "arith_row",
@@ -59,14 +71,7 @@ def check_row(row, values, blocks, title, finding_number):
         "severity": "high",
         "confidence": 1.0,
         "manual_review": False,
-        "sources": [
-            {
-                "src": source_id,
-                "doc": source_block.get("doc"),
-                "page": source_block.get("page"),
-                "quote": str(actual_sum)
-            }
-        ]
+        "sources": [row_source]
     }
 
     return finding
@@ -327,33 +332,39 @@ def arith_total(entities, blocks):
     if finding is not None:
         findings.append(finding)
 
-    # Проверяем плановый итог финансового отчёта
-    finding = check_total(
-        fin_rows,
-        "calc_sum",
-        fin_totals,
-        "calc_sum",
-        blocks,
-        "Ошибка планового итога финансового отчёта",
-        len(findings) + 1
-    )
+    # Итоги финотчёта сверяем только если таблица разобрана полностью.
+    # Иначе сумма неполная и сравнение с итогом даст ложное замечание
+    if fin_totals.get("complete"):
+        finding = check_total(
+            fin_rows,
+            "calc_sum",
+            fin_totals,
+            "calc_sum",
+            blocks,
+            "Ошибка планового итога финансового отчёта",
+            len(findings) + 1
+        )
 
-    if finding is not None:
-        findings.append(finding)
+        if finding is not None:
+            findings.append(finding)
 
-    # Проверяем фактический итог финансового отчёта
-    finding = check_total(
-        fin_rows,
-        "fact_sum",
-        fin_totals,
-        "fact_sum",
-        blocks,
-        "Ошибка фактического итога финансового отчёта",
-        len(findings) + 1
-    )
+        finding = check_total(
+            fin_rows,
+            "fact_sum",
+            fin_totals,
+            "fact_sum",
+            blocks,
+            "Ошибка фактического итога финансового отчёта",
+            len(findings) + 1
+        )
 
-    if finding is not None:
-        findings.append(finding)
+        if finding is not None:
+            findings.append(finding)
+    else:
+        logger.info(
+            "arith_total: итоги финотчёта пропущены — "
+            "финансовая таблица разобрана не полностью"
+        )
 
     return findings
 
@@ -525,7 +536,9 @@ def sum_vs_primary(entities, blocks):
             continue
 
         row_source_id = row.get("src")
-        primary_source_id = primary_document.get("src")
+        # сумму первичного документа подсвечиваем там, где она напечатана
+        primary_source_id = primary_document.get("sum_src") or primary_document.get("src")
+        primary_source_page = primary_document.get("sum_page") or primary_document.get("page")
 
         row_block = find_block(blocks, row_source_id)
         primary_block = find_block(blocks, primary_source_id)
@@ -539,6 +552,16 @@ def sum_vs_primary(entities, blocks):
                 f"первичный документ: {primary_source_id}"
             )
             continue
+
+        row_source = {
+            "src": row_source_id,
+            "doc": row_block.get("doc"),
+            "page": row_block.get("page"),
+            "quote": str(fact_sum)
+        }
+        # если у строки финтаблицы есть своя рамка, подсветим именно строку
+        if row.get("bbox"):
+            row_source["bbox"] = row.get("bbox")
 
         finding = {
             "id": f"sum_vs_primary-{len(findings) + 1}",
@@ -561,16 +584,11 @@ def sum_vs_primary(entities, blocks):
             "confidence": 0.95,
             "manual_review": False,
             "sources": [
-                {
-                    "src": row_source_id,
-                    "doc": row_block.get("doc"),
-                    "page": row_block.get("page"),
-                    "quote": str(fact_sum)
-                },
+                row_source,
                 {
                     "src": primary_source_id,
                     "doc": primary_block.get("doc"),
-                    "page": primary_block.get("page"),
+                    "page": primary_source_page,
                     "quote": str(primary_sum)
                 }
             ]
@@ -645,4 +663,205 @@ def sum_cross_doc(entities, blocks):
 
     findings.append(finding)
 
+    return findings
+
+
+# ищем таблицу расчёта стоимости ФОТ и берём из неё итог с НДС.
+# По этому расчёту проверяем суммы строк финтаблицы, оплаченных по ФОТ
+def find_fot_calc(blocks):
+    for block in blocks:
+        if block.get("doc_type") != "fin_report" or block.get("kind") != "table":
+            continue
+
+        rows = block.get("rows", [])
+        flat_text = ""
+        for row in rows:
+            for cell in row:
+                if cell:
+                    flat_text = flat_text + " " + cell.lower()
+
+        if "фот сотрудников" not in flat_text:
+            continue
+
+        # берём строку с итоговой стоимостью с НДС
+        for row in rows:
+            cells = []
+            for cell in row:
+                if cell:
+                    cells.append(cell)
+            line = " ".join(cells).lower()
+            if "с ндс" in line:
+                for cell in cells:
+                    value = parse_number(cell)
+                    if value is not None and value > 1000:
+                        return value, block.get("page"), block.get("id")
+
+    return None, None, None
+
+
+# суммируем фактические затраты строк, оплаченных по бухсправке (ФОТ),
+# и сверяем с итогом расчёта стоимости ФОТ. Так ловим завышенные суммы
+def sum_vs_calc_note(entities, blocks):
+    findings = []
+
+    fin_rows = entities.get("fin_rows") or []
+    if not fin_rows:
+        return findings
+
+    calc_sum, calc_page, calc_src = find_fot_calc(blocks)
+    if calc_sum is None:
+        logger.info("sum_vs_calc_note: расчёт стоимости ФОТ не найден")
+        return findings
+
+    note_rows_sum = 0.0
+    row_sources = []
+    for row in fin_rows:
+        docs_text = " ".join(row.get("docs") or []).lower()
+        fact_sum = row.get("fact_sum")
+
+        if "справка" not in docs_text:
+            continue
+        if fact_sum is None:
+            logger.info(
+                f"sum_vs_calc_note: строка {row.get('num')} — нет факт. суммы"
+            )
+            return findings
+
+        note_rows_sum = note_rows_sum + fact_sum
+        row_sources.append(row.get("src"))
+
+    if not row_sources:
+        return findings
+
+    difference = abs(note_rows_sum - calc_sum)
+    if difference <= ARITHMETIC_TOLERANCE:
+        return findings
+
+    row_block = find_block(blocks, row_sources[0])
+    calc_block = find_block(blocks, calc_src)
+
+    if row_block is None or calc_block is None:
+        logger.warning("sum_vs_calc_note: не найдены подтверждающие источники")
+        return findings
+
+    finding = {
+        "id": "sum_vs_calc_note-1",
+        "check": "arith_total",
+        "category": "Расчёты",
+        "title": "Сумма строк по ФОТ не совпадает с расчётом стоимости",
+        "explanation": (
+            f"Сумма фактических затрат по строкам, оплаченным по бухсправке, "
+            f"составляет {note_rows_sum:.2f} руб., а расчёт стоимости ФОТ "
+            f"на странице {calc_page} даёт {calc_sum:.2f} руб. "
+            f"Расхождение составляет {difference:.2f} руб."
+        ),
+        "severity": "high",
+        "confidence": 0.9,
+        "manual_review": False,
+        "sources": [
+            {
+                "src": row_sources[0],
+                "doc": row_block.get("doc"),
+                "page": row_block.get("page"),
+                "quote": str(note_rows_sum)
+            },
+            {
+                "src": calc_src,
+                "doc": calc_block.get("doc"),
+                "page": calc_block.get("page"),
+                "quote": str(calc_sum)
+            }
+        ]
+    }
+
+    findings.append(finding)
+    return findings
+
+
+# В пояснительной записке указана стоимость сервиса. Она должна совпадать
+# с суммой счёта-фактуры. В Договоре 1 записка показывает 176 716,94 вместо 180 000
+def find_explanatory_sum(blocks):
+    for block in blocks:
+        if block.get("doc_type") != "fin_report":
+            continue
+        text = block.get("text", "") or ""
+        lower_text = text.lower()
+        if "сервис" not in lower_text:
+            continue
+
+        # сумма идёт после слова "составила"
+        match = re.search(
+            r"составила\s+([\d\s\u00a0]+)(?:\s*\()",
+            text,
+            re.IGNORECASE
+        )
+        if match is None:
+            continue
+
+        amount = parse_number(match.group(1))
+        if amount is not None:
+            return amount, block
+
+    return None, None
+
+
+def find_vat_invoice_sum(entities):
+    for document in entities.get("primary_docs", []):
+        if document.get("type") == "vat_invoice" and document.get("sum") is not None:
+            return document.get("sum"), document
+    return None, None
+
+
+def note_vs_invoice(entities, blocks):
+    findings = []
+
+    note_sum, note_block = find_explanatory_sum(blocks)
+    if note_sum is None:
+        logger.info("note_vs_invoice: сумма сервиса в записке не найдена")
+        return findings
+
+    invoice_sum, invoice_document = find_vat_invoice_sum(entities)
+    if invoice_sum is None:
+        logger.info("note_vs_invoice: сумма счёта-фактуры не найдена")
+        return findings
+
+    difference = abs(note_sum - invoice_sum)
+    if difference <= ARITHMETIC_TOLERANCE:
+        return findings
+
+    invoice_block = find_block(blocks, invoice_document.get("src"))
+    if invoice_block is None:
+        logger.warning("note_vs_invoice: не найден источник счёта-фактуры")
+        return findings
+
+    finding = {
+        "id": "note_vs_invoice-1",
+        "check": "sum_cross_doc",
+        "category": "Расчёты",
+        "title": "Сумма в пояснительной записке не совпадает со счёт-фактурой",
+        "explanation": (
+            f"В пояснительной записке указана стоимость сервиса "
+            f"{note_sum:.2f} руб., а счёт-фактура подтверждает "
+            f"{invoice_sum:.2f} руб. Расхождение составляет {difference:.2f} руб."
+        ),
+        "severity": "high",
+        "confidence": 0.9,
+        "manual_review": False,
+        "sources": [
+            {
+                "src": note_block.get("id"),
+                "doc": note_block.get("doc"),
+                "page": note_block.get("page"),
+                "quote": str(note_sum)
+            },
+            {
+                "src": invoice_block.get("id"),
+                "doc": invoice_block.get("doc"),
+                "page": invoice_block.get("page"),
+                "quote": str(invoice_sum)
+            }
+        ]
+    }
+
+    findings.append(finding)
     return findings

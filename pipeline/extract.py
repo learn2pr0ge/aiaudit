@@ -4,6 +4,7 @@ import sys
 from calendar import monthrange
 from pathlib import Path
 
+from pipeline.llm import llm_available
 from pipeline.primary_docs import collect_primary_docs, merge_primary_docs
 from pipeline.regex_utils import (
     extract_all_dates,
@@ -21,6 +22,7 @@ from pipeline.tables import (
     parse_fin_tables,
 )
 from pipeline.tz import extract_tz_items
+from pipeline.vision import add_invoice_period, add_vision_dates
 
 
 # извлекаем фактический период оказания услуг из текста акта
@@ -78,11 +80,27 @@ def extract_period_from_tz(tz_items, contract_date=None):
 
 # определяем тип первичного документа по ключевым словам на странице
 def detect_primary_doc_type(lower_text):
+    note_pos = lower_text.find("бухгалтерская справка")
+
+    # Табель: есть слово "табель" и где-то рядом "учёта рабочего времени".
+    # В сканах эти слова попадают в разные ячейки таблицы, поэтому
+    # не требуем их строго подряд
+    timesheet_pos = -1
     if "табель" in lower_text and re.search(
         r"уч[её]та\s+рабочего\s+времени", lower_text
     ):
+        timesheet_pos = lower_text.find("табель")
+
+    # Бухсправка часто ссылается на табель внутри текста.
+    # Тип документа определяем по тому, чей заголовок идёт раньше
+    if note_pos != -1 and timesheet_pos != -1:
+        if note_pos < timesheet_pos:
+            return "accounting_note"
         return "timesheet"
-    if "бухгалтерская справка" in lower_text:
+
+    if timesheet_pos != -1:
+        return "timesheet"
+    if note_pos != -1:
         return "accounting_note"
     if "платежное поручение" in lower_text or "платёжное поручение" in lower_text:
         return "payment_order"
@@ -112,6 +130,17 @@ def extract_primary_doc_number(page_text):
     )
     if num_match:
         return num_match.group(1).strip()
+
+    # В табеле номер часто печатают без знака №: "ТАБЕЛЬ 00ЗК-000003 учета..."
+    # Номер содержит буквы и цифры с дефисом, поэтому не спутаем его со словом
+    timesheet_match = re.search(
+        r"ТАБЕЛЬ\s+([0-9OОСС][0-9A-ZА-Я]*-[0-9A-ZА-Я]+)\s+уч",
+        page_text,
+        flags=re.IGNORECASE,
+    )
+    if timesheet_match:
+        return timesheet_match.group(1).strip()
+
     return None
 
 
@@ -308,6 +337,92 @@ def extract_primary_doc_date(page_text):
     return None
 
 
+# собираем весь текст блока: обычный текст и ячейки таблицы.
+# Сканы табеля и справки распознаются в таблицы, их текст лежит в rows,
+# поэтому без ячеек страница получалась пустой
+def get_block_text(block):
+    block_text = block.get("text", "")
+    if block_text:
+        return block_text
+
+    if block.get("kind") != "table":
+        return ""
+
+    # Каждую ячейку выводим с новой строки. Иначе соседние числа в строке
+    # таблицы слипаются и regex сумм/дат захватывает лишнее
+    cell_parts = []
+    for row in block.get("rows", []):
+        for cell in row:
+            if cell:
+                cell_parts.append(cell)
+    return "\n".join(cell_parts)
+
+
+# собираем весь текст одной страницы финотчёта, включая ячейки таблиц
+def collect_full_page_text(blocks, page_num):
+    parts = []
+    for block in blocks:
+        if block.get("doc_type") != "fin_report":
+            continue
+        if block.get("page") != page_num:
+            continue
+        block_text = get_block_text(block)
+        if block_text:
+            parts.append(block_text)
+    return "\n".join(parts)
+
+
+# В счёте-фактуре итог стоит в строке "Всего к оплате" и это последнее
+# денежное число после неё. Сумма бывает на второй странице счёта-фактуры
+def extract_vat_invoice_sum(full_text):
+    marker = re.search(r"Всего\s+к\s+оплате", full_text, flags=re.IGNORECASE)
+    if marker is None:
+        return None
+
+    tail_text = full_text[marker.end() :]
+    money_values = re.findall(r"\d[\d\s\u00a0]*,\d{2}", tail_text)
+    if not money_values:
+        return None
+
+    # последнее число в строке итога — это стоимость с налогом
+    return parse_number(money_values[-1])
+
+
+# ищем сумму счёта-фактуры и возвращаем её вместе со страницей и блоком,
+# где она реально напечатана. Сумма "Всего к оплате" часто на второй
+# странице счёта-фактуры, и подсвечивать нужно именно её, а не заголовок
+def find_vat_invoice_sum_source(blocks, start_page):
+    for page_num in (start_page, start_page + 1):
+        for block in blocks:
+            if block.get("doc_type") != "fin_report":
+                continue
+            if block.get("page") != page_num:
+                continue
+            block_text = get_block_text(block)
+            if not block_text:
+                continue
+            found_sum = extract_vat_invoice_sum(block_text)
+            if found_sum is not None:
+                return found_sum, page_num, block.get("id")
+    return None, None, None
+
+
+# выбираем блок страницы, в котором напечатан номер документа, чтобы рамка
+# указывала на реквизиты, а не на случайный первый блок страницы
+def find_number_source(page_blocks):
+    for block in page_blocks:
+        block_text = get_block_text(block)
+        if not block_text:
+            continue
+        if re.search(r"№\s*[\wА-Яа-я]", block_text):
+            return block.get("id")
+    # запасной вариант: первый текстовый блок, а не таблица-шапка
+    for block in page_blocks:
+        if block.get("kind") == "text" and block.get("text"):
+            return block.get("id")
+    return page_blocks[0]["id"]
+
+
 # собираем реквизиты первичных документов со страниц 3+ финансового отчета
 def extract_primary_docs(blocks):
     blocks_by_page: dict[int, list[dict]] = {}
@@ -321,15 +436,28 @@ def extract_primary_docs(blocks):
     primary_docs = []
     for page_num in sorted(blocks_by_page.keys()):
         page_blocks = blocks_by_page[page_num]
+
+        # Сначала берём обычный текст страницы
         text_parts = []
         for block in page_blocks:
             block_text = block.get("text", "")
             if block_text:
                 text_parts.append(block_text)
 
+        # Если текста почти нет, страница — скан-таблица (табель, справка),
+        # и весь текст лежит в ячейках таблицы. Тогда добираем его оттуда
         full_text = "\n".join(text_parts)
+        if len(full_text.strip()) < 40:
+            table_parts = []
+            for block in page_blocks:
+                table_text = get_block_text(block)
+                if table_text:
+                    table_parts.append(table_text)
+            full_text = "\n".join(table_parts)
+
         lower_text = full_text.lower()
-        first_src = page_blocks[0]["id"]
+        # рамку ставим на блок с номером документа, а не на первый блок страницы
+        first_src = find_number_source(page_blocks)
 
         doc_type = detect_primary_doc_type(lower_text)
         doc_number = extract_primary_doc_number(full_text)
@@ -339,6 +467,10 @@ def extract_primary_docs(blocks):
         doc_date = extract_primary_doc_date(full_text)
 
         doc_sum = None
+        # страница и блок, где напечатана сумма: для суммовых замечаний
+        # подсветить нужно именно место суммы, а не заголовок документа
+        sum_page = page_num
+        sum_src = first_src
         sum_match = re.search(
             r"(?:Сумма|Итого|принята\s+сумма\s+в\s+размере)\s*:?\s*([\d\s]+[.,\-]\d{2})",
             full_text,
@@ -346,6 +478,16 @@ def extract_primary_docs(blocks):
         )
         if sum_match:
             doc_sum = parse_number(sum_match.group(1))
+
+        # У счёта-фактуры итог стоит в строке "Всего к оплате".
+        # Эта строка часто на второй странице, поэтому ищем по страницам
+        # и запоминаем, где сумма реально напечатана
+        if doc_type == "vat_invoice":
+            vat_sum, vat_page, vat_src = find_vat_invoice_sum_source(blocks, page_num)
+            if vat_sum is not None:
+                doc_sum = vat_sum
+                sum_page = vat_page
+                sum_src = vat_src
 
         primary_docs.append(
             {
@@ -355,6 +497,8 @@ def extract_primary_docs(blocks):
                 "period": period_list,
                 "text_periods": text_periods,
                 "sum": doc_sum,
+                "sum_page": sum_page,
+                "sum_src": sum_src,
                 "page": page_num,
                 "src": first_src,
             }
@@ -438,6 +582,13 @@ def extract_check(check_dir):
     }
     llm_docs = collect_primary_docs(entities, blocks)
     entities["primary_docs"] = merge_primary_docs(primary_docs, llm_docs)
+
+    # Модель по картинке читает периоды на скриншотах содержательного отчёта
+    # и в таблице счёта, которые Tesseract не распознаёт. Только с LLM
+    if llm_available():
+        entities = add_vision_dates(str(check_dir), entities, blocks)
+        entities = add_invoice_period(str(check_dir), entities, blocks)
+
     entities_path = check_dir / "entities.json"
     entities_json = json.dumps(entities, ensure_ascii=False, indent=2)
     entities_path.write_text(entities_json, encoding="utf-8")

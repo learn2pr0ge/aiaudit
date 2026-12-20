@@ -106,7 +106,9 @@ def parse_calculation_tables(blocks):
         elif not in_calc:
             continue
 
-        for raw_row in rows:
+        calc_row_boxes = block.get("row_boxes") or []
+
+        for row_index, raw_row in enumerate(rows):
             compact_cells = compact_row(raw_row)
             if is_column_index_row(compact_cells):
                 continue
@@ -135,17 +137,18 @@ def parse_calculation_tables(blocks):
             sum_val = parse_number(filled_cells[5]) if len(filled_cells) > 5 else None
 
             if qty_val is not None and price_val is not None:
-                calc_rows.append(
-                    {
-                        "num": item_num,
-                        "name": item_name,
-                        "unit": item_unit,
-                        "qty": normalize_qty(qty_val),
-                        "price": price_val,
-                        "sum": sum_val,
-                        "src": block["id"],
-                    }
-                )
+                calc_row = {
+                    "num": item_num,
+                    "name": item_name,
+                    "unit": item_unit,
+                    "qty": normalize_qty(qty_val),
+                    "price": price_val,
+                    "sum": sum_val,
+                    "src": block["id"],
+                }
+                if row_index < len(calc_row_boxes):
+                    calc_row["bbox"] = calc_row_boxes[row_index]
+                calc_rows.append(calc_row)
 
     return calc_rows, calc_total
 
@@ -164,7 +167,9 @@ def parse_act_tables(blocks):
         if block.get("doc_type") != "act" or block.get("kind") != "table":
             continue
 
-        for raw_row in block.get("rows", []):
+        act_row_boxes = block.get("row_boxes") or []
+
+        for row_index, raw_row in enumerate(block.get("rows", [])):
             compact_cells = compact_row(raw_row)
             if is_column_index_row(compact_cells):
                 continue
@@ -222,24 +227,26 @@ def parse_act_tables(blocks):
             ):
                 continue
 
-            act_rows.append(
-                {
-                    "num": clean_item_num(compact_cells[0]),
-                    "name": compact_cells[1],
-                    "unit": compact_cells[2],
-                    "plan": {
-                        "qty": normalize_qty(plan_qty),
-                        "price": plan_price,
-                        "sum": plan_sum,
-                    },
-                    "fact": {
-                        "qty": normalize_qty(fact_qty),
-                        "price": fact_price,
-                        "sum": fact_sum,
-                    },
-                    "src": block["id"],
-                }
-            )
+            act_row = {
+                "num": clean_item_num(compact_cells[0]),
+                "name": compact_cells[1],
+                "unit": compact_cells[2],
+                "plan": {
+                    "qty": normalize_qty(plan_qty),
+                    "price": plan_price,
+                    "sum": plan_sum,
+                },
+                "fact": {
+                    "qty": normalize_qty(fact_qty),
+                    "price": fact_price,
+                    "sum": fact_sum,
+                },
+                "src": block["id"],
+            }
+            if row_index < len(act_row_boxes):
+                act_row["bbox"] = act_row_boxes[row_index]
+            act_rows.append(act_row)
+
     if not act_rows and act_totals["fact"] is None:
         act_rows, act_totals = parse_upd_act_fallback(blocks, act_rows, act_totals)
     return act_rows, act_totals
@@ -472,72 +479,197 @@ def split_primary_docs_cell(docs_raw):
     return docs_list
 
 
-def get_cell_value(cells, index):
-    if index is None or index < 0 or index >= len(cells):
-        return ""
-    return cells[index]
+# ячейка с реквизитами первички — это длинный текст со ссылками на документы.
+# Она служит якорем: слева от неё калькуляция, справа фактические затраты
+def looks_like_docs_cell(cell):
+    if len(cell) < 15:
+        return False
+    lower_cell = cell.lower()
+    keywords = [
+        "договор",
+        "счет",
+        "счёт",
+        "с/ф",
+        "с\\ф",
+        "п/п",
+        "п\\п",
+        "акт",
+        "табель",
+        "бух",
+        "справка",
+        "поручение",
+        "приложение",
+    ]
+    for keyword in keywords:
+        if keyword in lower_cell:
+            return True
+    return False
 
 
-def find_fin_column_indexes(rows):
-    indexes: dict[str, int | None] = {
-        "num": None,
-        "name": None,
-        "unit": None,
-        "qty": None,
-        "calc_sum": None,
-        "docs": None,
-        "fact_sum": None,
-        "pages": None,
-        "contractor": None,
+# ищем индекс ячейки с реквизитами первички в строке таблицы
+def find_docs_index(compact_cells):
+    for index in range(len(compact_cells)):
+        if looks_like_docs_cell(compact_cells[index]):
+            return index
+    return None
+
+
+# ячейка-страница: номер страницы или диапазон вида '3-19'
+def is_pages_cell(cell):
+    cleaned = cell.strip()
+    if not cleaned:
+        return False
+    return bool(re.fullmatch(r"\d+(?:\s*[-–]\s*\d+)?", cleaned))
+
+
+# денежная сумма — число с копейками: через запятую (175000,00)
+# или через дефис как в платёжках (123 546-00)
+def is_money_cell(cell):
+    has_comma = "," in cell
+    # дефис перед копейками: рублёвая часть минимум из трёх цифр,
+    # чтобы не спутать с диапазоном страниц вида "3-19"
+    has_dash_kopecks = bool(re.search(r"\d{3}-\d{2}\b", cell))
+    if not has_comma and not has_dash_kopecks:
+        return False
+    return parse_number(cell) is not None
+
+
+# ячейка целиком число или номер пункта (а не текст с цифрами внутри).
+# parse_number слишком жадный и достаёт цифру даже из названия услуги,
+# поэтому наименование от чисел отличаем отдельно
+def is_number_like_cell(cell):
+    cleaned = cell.strip().replace(" ", "").replace("\xa0", "")
+    if not cleaned:
+        return False
+    if is_item_number(cell):
+        return True
+    return bool(re.fullmatch(r"\d+(?:[.,]\d+)?", cleaned))
+
+
+# слева от реквизитов лежат наименование, единица измерения,
+# количество и стоимость по калькуляции
+def parse_calc_part(compact_cells, docs_index):
+    name = ""
+    unit = ""
+    qty_value = None
+    calc_sum = None
+
+    for index in range(1, docs_index):
+        cell = compact_cells[index]
+        if not cell:
+            continue
+
+        # денежная ячейка — это стоимость калькуляции (берём последнюю)
+        if is_money_cell(cell):
+            calc_sum = parse_number(cell)
+            continue
+
+        # номер пункта калькуляции (например "1" или "3.1-3.5") пропускаем
+        if not name and is_item_number(cell):
+            continue
+        if not name and re.fullmatch(
+            r"\d+(?:\.\d+)*\s*[-–]\s*\d+(?:\.\d+)*", cell.strip()
+        ):
+            continue
+
+        number_value = None
+        if is_number_like_cell(cell):
+            number_value = parse_number(cell)
+
+        # наименование — первая длинная текстовая ячейка
+        if not name and number_value is None and len(cell) > 4:
+            name = cell
+            continue
+
+        # после наименования короткая текстовая ячейка — единица измерения
+        if name and not unit and number_value is None:
+            unit = cell
+            continue
+
+        # число после наименования — количество
+        if name and qty_value is None and number_value is not None:
+            qty_value = number_value
+
+    return name, unit, qty_value, calc_sum
+
+
+# определяем валюту суммы по обозначению в ячейке (юани, доллары, евро).
+# Нужно, чтобы поймать расходы не в рублях без указания курса
+def detect_currency(cell):
+    upper_cell = cell.upper()
+    if "CNY" in upper_cell or "ЮАН" in upper_cell or "¥" in cell:
+        return "CNY"
+    if "USD" in upper_cell or "$" in cell:
+        return "USD"
+    if "EUR" in upper_cell or "€" in cell:
+        return "EUR"
+    return None
+
+
+# справа от реквизитов идут фактическая сумма, страница отчёта и соисполнитель.
+# Количество факт тоже бывает справа, но оно без копеек, а сумма — с копейками
+def parse_fact_part(compact_cells, docs_index):
+    fact_sum = None
+    fact_currency = None
+    pages_list = []
+
+    for index in range(docs_index + 1, len(compact_cells)):
+        cell = compact_cells[index]
+        if not cell:
+            continue
+
+        if fact_sum is None and is_money_cell(cell):
+            fact_sum = parse_number(cell)
+            fact_currency = detect_currency(cell)
+            continue
+
+        # страница идёт после фактической суммы
+        if fact_sum is not None and not pages_list and is_pages_cell(cell):
+            pages_list = parse_pages_list(cell)
+
+    return fact_sum, fact_currency, pages_list
+
+
+# разбираем одну строку финтаблицы, опираясь на колонку реквизитов как якорь.
+# Так одинаково работают форматы с 9 и с 12 колонками (договоры 1 и 3)
+def parse_fin_row(compact_cells, block_id):
+    docs_index = find_docs_index(compact_cells)
+    if docs_index is None:
+        return None
+
+    item_num = clean_item_num(compact_cells[0])
+    name, unit, qty_value, calc_sum = parse_calc_part(compact_cells, docs_index)
+    fact_sum, fact_currency, pages_list = parse_fact_part(compact_cells, docs_index)
+
+    return {
+        "num": item_num,
+        "name": name,
+        "unit": unit,
+        "qty": normalize_qty(qty_value),
+        "calc_sum": calc_sum,
+        "fact_sum": fact_sum,
+        "currency": fact_currency,
+        "docs": split_primary_docs_cell(compact_cells[docs_index]),
+        "pages": pages_list,
+        "contractor": "",
+        "src": block_id,
     }
 
-    for header_row in rows[:4]:
-        compact_header = compact_row(header_row)
-        for col_index, cell_text in enumerate(compact_header):
-            text_low = cell_text.lower()
-            if not text_low:
-                continue
 
-            if indexes["num"] is None and (
-                "№" in text_low or "код" in text_low or "пункт" in text_low
-            ):
-                indexes["num"] = col_index
-            if indexes["name"] is None and (
-                "наименование" in text_low
-                or "услуг" in text_low
-                or "затрат" in text_low
-            ):
-                indexes["name"] = col_index
-            if indexes["unit"] is None and ("ед." in text_low or "единиц" in text_low):
-                indexes["unit"] = col_index
-            if indexes["qty"] is None and (
-                "кол-во" in text_low or "количество" in text_low
-            ):
-                indexes["qty"] = col_index
-            if indexes["calc_sum"] is None and (
-                "калькуляц" in text_low or "план" in text_low or "смета" in text_low
-            ):
-                indexes["calc_sum"] = col_index
-            if indexes["docs"] is None and (
-                "документ" in text_low or "первич" in text_low or "основан" in text_low
-            ):
-                indexes["docs"] = col_index
-            if indexes["fact_sum"] is None and (
-                "факт" in text_low or "стоимост" in text_low
-            ):
-                indexes["fact_sum"] = col_index
-            if indexes["pages"] is None and ("стр" in text_low or "лист" in text_low):
-                indexes["pages"] = col_index
-            if indexes["contractor"] is None and (
-                "исполнител" in text_low
-                or "контрагент" in text_low
-                or "соисполнител" in text_low
-            ):
-                indexes["contractor"] = col_index
+# строка-позиция финтаблицы: есть номер пункта (в первой или второй ячейке)
+# и есть денежная сумма. Подпункты Д3 имеют номер во второй колонке
+def is_expense_row(filled_cells):
+    if len(filled_cells) < 2:
+        return False
 
-    if indexes["name"] is not None and indexes["fact_sum"] is not None:
-        return indexes
-    return None
+    has_item_number = is_item_number(filled_cells[0]) or is_item_number(filled_cells[1])
+    if not has_item_number:
+        return False
+
+    for cell in filled_cells:
+        if is_money_cell(cell):
+            return True
+    return False
 
 
 # извлекаем строки расходов, ссылки на первичку и итоги из финансового отчета
@@ -548,6 +680,10 @@ def parse_fin_tables(blocks):
         "fact_sum": None,
         "src": None,
     }
+
+    # считаем строки-пункты в таблице, чтобы понять, всё ли мы извлекли.
+    # Если извлекли не все строки, итогам доверять нельзя
+    expected_item_rows = 0
 
     for block in blocks:
         if block.get("doc_type") != "fin_report" or block.get("kind") != "table":
@@ -563,9 +699,9 @@ def parse_fin_tables(blocks):
         if "калькуляция" not in header_low and "фактические затраты" not in header_low:
             continue
 
-        col_indexes = find_fin_column_indexes(rows)
+        row_boxes = block.get("row_boxes") or []
 
-        for raw_row in rows:
+        for row_index, raw_row in enumerate(rows):
             compact_cells = compact_row(raw_row)
             if is_column_index_row(compact_cells):
                 continue
@@ -591,62 +727,25 @@ def parse_fin_tables(blocks):
                     }
                 continue
 
-            if len(compact_cells) < 7:
+            # Строка-позиция: начинается с номера пункта и содержит сумму.
+            # Так считаем и подпункты, где номер стоит во второй колонке —
+            # это нужно, чтобы понять, всё ли мы извлекли
+            if is_expense_row(filled_cells):
+                expected_item_rows += 1
+
+            # строка расхода начинается с номера пункта и содержит реквизиты первички
+            if not is_item_number(compact_cells[0]):
                 continue
 
-            if col_indexes is not None:
-                num_raw = get_cell_value(compact_cells, col_indexes["num"])
-                if not is_item_number(num_raw):
-                    continue
-                num_val = clean_item_num(num_raw)
-                name_val = get_cell_value(compact_cells, col_indexes["name"])
-                unit_val = get_cell_value(compact_cells, col_indexes["unit"])
-                qty_val = parse_number(
-                    get_cell_value(compact_cells, col_indexes["qty"])
-                )
-                calc_sum_val = parse_number(
-                    get_cell_value(compact_cells, col_indexes["calc_sum"])
-                )
-                docs_raw = get_cell_value(compact_cells, col_indexes["docs"])
-                fact_sum_val = parse_number(
-                    get_cell_value(compact_cells, col_indexes["fact_sum"])
-                )
-                pages_raw = get_cell_value(compact_cells, col_indexes["pages"])
-                contractor_name = get_cell_value(
-                    compact_cells, col_indexes["contractor"]
-                )
-            else:
-                if not is_item_number(compact_cells[0]):
-                    continue
-                # если первый столбец — "№ п/п", а второй — номер пункта калькуляции, сдвигаем индексы на 1
-                offset = (
-                    1
-                    if len(compact_cells) >= 8 and is_item_number(compact_cells[1])
-                    else 0
-                )
-                num_val = clean_item_num(get_cell_value(compact_cells, 0 + offset))
-                name_val = get_cell_value(compact_cells, 1 + offset)
-                unit_val = get_cell_value(compact_cells, 2 + offset)
-                qty_val = parse_number(get_cell_value(compact_cells, 3 + offset))
-                calc_sum_val = parse_number(get_cell_value(compact_cells, 4 + offset))
-                docs_raw = get_cell_value(compact_cells, 5 + offset)
-                fact_sum_val = parse_number(get_cell_value(compact_cells, 6 + offset))
-                pages_raw = get_cell_value(compact_cells, 7 + offset)
-                contractor_name = get_cell_value(compact_cells, 8 + offset)
+            fin_row = parse_fin_row(compact_cells, block["id"])
+            if fin_row is not None:
+                # рамка именно этой строки, чтобы подсветить её, а не всю таблицу
+                if row_index < len(row_boxes):
+                    fin_row["bbox"] = row_boxes[row_index]
+                fin_rows.append(fin_row)
 
-            fin_rows.append(
-                {
-                    "num": num_val,
-                    "name": name_val,
-                    "unit": unit_val,
-                    "qty": normalize_qty(qty_val),
-                    "calc_sum": calc_sum_val,
-                    "fact_sum": fact_sum_val,
-                    "docs": split_primary_docs_cell(docs_raw),
-                    "pages": parse_pages_list(pages_raw) if pages_raw else [],
-                    "contractor": contractor_name,
-                    "src": block["id"],
-                }
-            )
+    # помечаем, что таблица разобрана полностью: число строк сошлось.
+    # Без этого arith_total не должен сравнивать неполную сумму с итогом
+    fin_totals["complete"] = len(fin_rows) > 0 and len(fin_rows) == expected_item_rows
 
     return fin_rows, fin_totals
