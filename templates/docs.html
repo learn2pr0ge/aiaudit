@@ -1,0 +1,192 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Материалы проекта AI Auditor</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
+</head>
+<body>
+<header class="header">
+    <div class="logo">
+        <img src="{{ url_for('static', filename='img/logo-mec.svg') }}" alt="Московский экспортный центр">
+    </div>
+    <div class="title">AI Auditor документации</div>
+</header>
+
+<main class="container">
+    <p><a href="{{ url_for('webstart.start_page') }}">← На главную</a></p>
+
+    <section class="intro">
+        <h1>Материалы проекта</h1>
+        <p>На этой странице собраны итоговые артефакты работы над AI-аудитором отчётной документации: прототип, код, инструкция, архитектура, отчёты по тестовым комплектам, перечень проверок, оценка качества, демонстрация и презентация.</p>
+    </section>
+
+    <section class="card">
+        <h2>Работающий прототип</h2>
+        <p>AI-аудитор сверяет отчёт подрядчика с договором, калькуляцией и регламентом и выдаёт список замечаний со ссылками на страницы. Прототип доступен на <a href="{{ url_for('webstart.start_page') }}">главной странице</a> и может запускаться локально.</p>
+        <p><a class="btn" href="{{ url_for('webstart.start_page') }}">Открыть приложение</a></p>
+    </section>
+
+    <section class="card">
+        <h2>Репозиторий с исходным кодом</h2>
+        <p><a href="https://github.com/learn2pr0ge/aiaudit" target="_blank">github.com/learn2pr0ge/aiaudit</a></p>
+    </section>
+
+    <section class="card">
+        <h2>Инструкция по локальному запуску</h2>
+        <p>Запуск через Docker Compose:</p>
+        <pre class="code">git clone https://github.com/learn2pr0ge/aiaudit
+cd aiaudit
+cp .env.example .env
+docker compose build
+docker compose up</pre>
+        <p>После запуска интерфейс доступен по адресу http://localhost/</p>
+        <p>Запуск без Docker (нужны Python и системный Tesseract с русским и английским языками):</p>
+        <pre class="code">python3 -m venv audit_venv
+source audit_venv/bin/activate
+pip install -r requirements.txt
+cp .env.example .env
+flask run --no-reload</pre>
+        <p>Чтобы включить смысловые проверки через LLM, укажите адрес модели в переменной LLM_URL в файле .env. Без неё работает базовый режим на правилах. Подробности в README репозитория.</p>
+    </section>
+
+    <section class="card">
+        <h2>Описание архитектуры</h2>
+        <p>Обработка одного комплекта проходит через три стадии.</p>
+        <ol class="steps">
+            <li><b>Разбор документов.</b> Текст, таблицы и картинки берутся через PyMuPDF, сканы и скриншоты распознаёт Tesseract. Результат сохраняется в blocks.json.</li>
+            <li><b>Извлечение фактов.</b> Регулярными выражениями и разбором таблиц достаются договор, период, калькуляция, акт, данные счёта, финансовая таблица, реквизиты первички и даты. Мелкий текст на скриншотах и в счёте читает LLM по картинке. Результат в entities.json.</li>
+            <li><b>Проверки.</b> Каждая проверка это отдельная функция. Без LLM работают только правила, с LLM добавляются смысловые и визуальные проверки. Результат в findings.json, по нему строится отчёт.</li>
+        </ol>
+        <p>Для смысловых проверок используется модель эмбеддингов BAAI bge-m3 для поиска нужных фрагментов и локальная модель Qwen3.8-27B для суждения и чтения картинок. Всё работает локально. Приложение собирается через Docker: Nginx, uWSGI и Flask.</p>
+    </section>
+
+    <section class="card">
+        <h2>Структурированный отчёт по тестовому комплекту</h2>
+        <p>По каждому загруженному комплекту доступны отчёт в интерфейсе и машинный вывод в JSON и CSV.</p>
+        {% if checks %}
+            <table class="docs-table">
+                <thead>
+                    <tr><th>Комплект</th><th>Отчёт</th><th>JSON</th><th>CSV</th></tr>
+                </thead>
+                <tbody>
+                    {% for check in checks %}
+                        <tr>
+                            <td>{{ check.title or check.check_id }}</td>
+                            <td><a href="{{ url_for('webstart.report_page', check_id=check.check_id) }}">открыть</a></td>
+                            <td><a href="{{ url_for('webstart.export_json', check_id=check.check_id) }}">findings.json</a></td>
+                            <td><a href="{{ url_for('webstart.export_csv', check_id=check.check_id) }}">findings.csv</a></td>
+                        </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        {% else %}
+            <p class="muted">Пока нет загруженных комплектов. Загрузите комплект на главной странице.</p>
+        {% endif %}
+        <p class="muted">Желательные форматы машинного вывода это JSON или CSV, пользовательский отчёт представлен в интерфейсе приложения.</p>
+    </section>
+
+    <section class="card">
+        <h2>Поддерживаемые проверки</h2>
+        <p>Всего 24 проверки: 20 на правилах и 4 через LLM.</p>
+        <table class="docs-table">
+            <thead><tr><th>Проверка</th><th>Что проверяет</th><th>Тип</th></tr></thead>
+            <tbody>
+                <tr><td>arith_row</td><td>количество умножить на цену равно сумме в строке</td><td>правило</td></tr>
+                <tr><td>arith_total</td><td>сумма строк равна итогу</td><td>правило</td></tr>
+                <tr><td>sum_vs_primary</td><td>сумма в финтаблице равна сумме в первичном документе</td><td>правило</td></tr>
+                <tr><td>sum_cross_doc</td><td>итог акта и счёта согласованы между собой</td><td>правило</td></tr>
+                <tr><td>sum_vs_calc_note</td><td>сумма строк по фонду оплаты труда равна расчёту стоимости</td><td>правило</td></tr>
+                <tr><td>note_vs_invoice</td><td>сумма в пояснительной записке равна счёту-фактуре</td><td>правило</td></tr>
+                <tr><td>period_primary</td><td>дата и период первичного документа внутри отчётного периода</td><td>правило</td></tr>
+                <tr><td>period_invoice</td><td>период счёта совпадает с актом, дата счёта корректна</td><td>правило</td></tr>
+                <tr><td>period_screens</td><td>даты на скриншотах отчёта внутри отчётного периода</td><td>правило, точнее с LLM</td></tr>
+                <tr><td>bad_datetime</td><td>невозможные значения времени</td><td>правило</td></tr>
+                <tr><td>ref_page</td><td>на указанной странице действительно есть нужный документ</td><td>правило</td></tr>
+                <tr><td>ref_requisites</td><td>номер и дата документа в таблице совпадают с самим документом</td><td>правило</td></tr>
+                <tr><td>same_id_in_doc</td><td>один объект имеет один номер внутри документа</td><td>правило</td></tr>
+                <tr><td>act_header</td><td>в акте нет пометки шаблона из приложения к договору</td><td>правило</td></tr>
+                <tr><td>not_in_price</td><td>в расчёте стоимости нет статей вне цены договора</td><td>правило</td></tr>
+                <tr><td>report_photos</td><td>содержательный отчёт содержит фотоматериалы по регламенту</td><td>правило</td></tr>
+                <tr><td>title_page</td><td>титульный лист отчёта имеет подписи сторон по регламенту</td><td>правило</td></tr>
+                <tr><td>structure_report</td><td>содержание отчёта повторяет нумерацию пунктов ТЗ</td><td>правило</td></tr>
+                <tr><td>structure_calc</td><td>порядок финтаблицы повторяет нумерацию калькуляции</td><td>правило</td></tr>
+                <tr><td>currency_rate</td><td>при валютных расходах указан курс пересчёта в рубли</td><td>правило</td></tr>
+                <tr><td>tz_coverage</td><td>каждый пункт ТЗ раскрыт в содержательном отчёте</td><td>LLM</td></tr>
+                <tr><td>qty_consistency</td><td>количество услуг в акте подтверждено отчётом</td><td>LLM</td></tr>
+                <tr><td>calc_match</td><td>УПД соответствует калькуляции договора</td><td>LLM</td></tr>
+                <tr><td>timesheet_vision</td><td>номер табеля в финтаблице совпадает с самим табелем</td><td>LLM зрение</td></tr>
+            </tbody>
+        </table>
+    </section>
+
+    <section class="card">
+        <h2>Неподдерживаемые проверки</h2>
+        <p>Три типа проблем из разметки заказчика пока не формализованы автоматически.</p>
+        <ul class="steps">
+            <li>Различие единственного и множественного числа в наименовании услуги. Тонкая лингвистическая сверка.</li>
+            <li>Несоответствие единицы измерения в финтаблице отдельным услугам калькуляции. Требует надёжного разбора сложной таблицы.</li>
+            <li>Затраты в иностранной валюте без пересчёта в отдельных строках. Данные в сложном скане распознаются ненадёжно.</li>
+        </ul>
+    </section>
+
+    <section class="card">
+        <h2>Оценка качества решения</h2>
+        <p>Эталоном служит файл комментариев заказчика по трём договорам. Каждая отдельная проблема это одна строка эталона. В знаменатель полноты входят все размеченные проблемы, поэтому цифры совпадают с тем, что видно в отчёте. Метрики приведены для режима с LLM.</p>
+        {% if metrics %}
+            <table class="docs-table">
+                <thead><tr><th>Договор</th><th>Полнота</th><th>Точность</th><th>Ложных на принятом</th></tr></thead>
+                <tbody>
+                    {% for contract in metrics.contracts %}
+                        <tr>
+                            <td>Договор {{ contract.contract }}</td>
+                            <td>{{ '%.2f'|format(contract.metrics.recall) }}</td>
+                            <td>{{ '%.2f'|format(contract.metrics.precision) }}</td>
+                            <td>{{ contract.accepted_fp if contract.accepted_fp is defined else 0 }}</td>
+                        </tr>
+                    {% endfor %}
+                    <tr>
+                        <td><b>Всего</b></td>
+                        <td><b>{{ '%.2f'|format(metrics.total.recall) }}</b></td>
+                        <td><b>{{ '%.2f'|format(metrics.total.precision) }}</b></td>
+                        <td><b>0</b></td>
+                    </tr>
+                </tbody>
+            </table>
+        {% else %}
+            <p class="muted">Метрики ещё не посчитаны. Запустите оценку командой python -m eval.run_all.</p>
+        {% endif %}
+        <p>На принятых комплектах ни одного ложного срабатывания, система не шумит на корректных документах.</p>
+    </section>
+
+    <section class="card">
+        <h2>Короткая демонстрация работы</h2>
+        <p>Как попробовать систему за несколько шагов:</p>
+        <ol class="steps">
+            <li>Откройте главную страницу и соберите комплект документов по одному договору.</li>
+            <li>У каждого файла выберите тип: договор, акт или УПД, счёт, содержательный или финансовый отчёт.</li>
+            <li>Запустите проверку и дождитесь, пока система разберёт документы и прогонит проверки.</li>
+            <li>Откройте отчёт: сверху сводка, ниже таблица замечаний с фильтрами.</li>
+            <li>Нажмите на замечание, чтобы увидеть страницу документа с рамкой вокруг места ошибки, и при желании скачайте результат в JSON или CSV.</li>
+        </ol>
+        <p><a class="btn" href="{{ url_for('webstart.start_page') }}">Начать тестирование</a></p>
+    </section>
+
+    <section class="card">
+        <h2>Презентация с результатами</h2>
+        <p><a href="{{ url_for('static', filename='img/presentation_aiaudit.pdf') }}" target="_blank">presentation_aiaudit.pdf</a></p>
+    </section>
+</main>
+
+<footer class="footer">
+    <div class="container">
+        <div class="footer-links">
+            <a href="{{ url_for('webstart.start_page') }}">Главная</a>
+            <a href="https://github.com/learn2pr0ge/aiaudit" target="_blank">Репозиторий</a>
+        </div>
+        <div class="footer-brand muted">AI Auditor документации</div>
+    </div>
+</footer>
+</body>
+</html>

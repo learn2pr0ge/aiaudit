@@ -313,28 +313,33 @@ def structure_report(entities, blocks):
 
 # ищем в финтаблице ячейку с диапазоном пунктов калькуляции вида 3.1-3.5.
 # Такой диапазон означает, что несколько позиций калькуляции объединены
-# в одну строку вместо последовательной детализации
+# в одну строку вместо последовательной детализации. Возвращаем блок
+# и рамку той строки, где нашли диапазон, чтобы подсветить её
 def find_range_item_block(blocks):
     for block in blocks:
         if block.get("doc_type") != "fin_report" or block.get("kind") != "table":
             continue
 
         rows = block.get("rows", [])
+        row_boxes = block.get("row_boxes") or []
         header = " ".join(
             cell for row in rows[:4] for cell in row if cell
         ).lower()
         if "калькуляция" not in header and "фактические затраты" not in header:
             continue
 
-        for row in rows:
+        for row_index, row in enumerate(rows):
             for cell in row:
                 if not cell:
                     continue
                 # диапазон пунктов: X.Y-X.Z или X-Z, но не денежная сумма
                 if re.fullmatch(r"\d+\.\d+\s*[-–]\s*\d+\.\d+", cell.strip()):
-                    return block
+                    row_box = None
+                    if row_index < len(row_boxes):
+                        row_box = row_boxes[row_index]
+                    return block, row_box
 
-    return None
+    return None, None
 
 
 # по регламенту п.5.3.2 порядок затрат в финтаблице должен повторять
@@ -347,9 +352,14 @@ def structure_calc(entities, blocks):
     if not calc_rows:
         return findings
 
-    first_block = find_range_item_block(blocks)
+    first_block, row_box = find_range_item_block(blocks)
     if first_block is None:
         return findings
+
+    source = make_source(first_block, "финансовая таблица")
+    # подсвечиваем строку с объединённым диапазоном пунктов
+    if row_box is not None:
+        source["bbox"] = row_box
 
     findings.append({
         "id": "structure_calc-1",
@@ -364,7 +374,7 @@ def structure_calc(entities, blocks):
         "severity": "medium",
         "confidence": 0.75,
         "manual_review": True,
-        "sources": [make_source(first_block, "финансовая таблица")]
+        "sources": [source]
     })
 
     return findings
@@ -412,6 +422,11 @@ def currency_rate(entities, blocks):
     if source_block is None:
         return findings
 
+    source = make_source(source_block, "расход в валюте без курса")
+    # подсвечиваем строку финтаблицы с валютным расходом
+    if currency_row.get("bbox"):
+        source["bbox"] = currency_row.get("bbox")
+
     findings.append({
         "id": "currency_rate-1",
         "check": "currency_rate",
@@ -425,7 +440,7 @@ def currency_rate(entities, blocks):
         "severity": "medium",
         "confidence": 0.8,
         "manual_review": True,
-        "sources": [make_source(source_block, "расход в валюте без курса")]
+        "sources": [source]
     })
 
     return findings
