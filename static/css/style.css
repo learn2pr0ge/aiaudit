@@ -269,3 +269,58 @@ input[type="file"]::file-selector-button:hover { background: var(--violet); }
 .row-medium td:first-child { border-left: 4px solid hsl(40 100% 60%); }
 .row-low td:first-child { border-left: 4px solid var(--gray); }
 
+
+/* Материалы проекта и доработка главной */
+.footer {
+    border-top: 1px solid var(--border);
+    margin-top: 3rem;
+    padding: 2rem 0;
+}
+.footer .container {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 1rem;
+    text-align: center;
+}
+.footer-links {
+    display: flex;
+    gap: 2rem;
+    flex-wrap: wrap;
+    justify-content: center;
+}
+.footer a { color: var(--violet-light); text-decoration: none; }
+.footer a:hover { text-decoration: underline; }
+.footer-brand { font-size: .9rem; }
+
+.steps {
+    margin: .5rem 0 1rem;
+    padding-left: 1.25rem;
+    line-height: 1.6;
+}
+.steps li { margin: .4rem 0; }
+
+.code {
+    background: var(--bg-dark);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    padding: 1rem;
+    overflow-x: auto;
+    white-space: pre;
+    font-size: .9rem;
+    margin: .5rem 0 1rem;
+}
+
+.docs-table {
+    width: 100%;
+    border-collapse: collapse;
+    margin: .5rem 0 1rem;
+}
+.docs-table th, .docs-table td {
+    text-align: left;
+    padding: .55rem .75rem;
+    border-bottom: 1px solid var(--border);
+    vertical-align: top;
+}
+.docs-table th { color: var(--gray); font-weight: 600; }
+.docs-table a { color: var(--violet-light); }

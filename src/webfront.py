@@ -79,6 +79,28 @@ def start_page():
     return render_template("index.html", checks=get_all_checks())
 
 
+# читаем посчитанные метрики качества, если файл есть
+def load_metrics():
+    metrics_path = Path("eval/metrics.json")
+    if not metrics_path.exists():
+        return None
+    try:
+        with open(metrics_path, encoding="utf-8") as file:
+            return json.load(file)
+    except (json.JSONDecodeError, OSError):
+        return None
+
+
+# страница с материалами проекта для преподавателя
+@webstart.route("/docs", methods=["GET"])
+def docs_page():
+    return render_template(
+        "docs.html",
+        checks=get_all_checks(),
+        metrics=load_metrics(),
+    )
+
+
 @webstart.route("/upload", methods=["POST"])
 # функция загрузки файлов
 def upload_page():

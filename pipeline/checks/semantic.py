@@ -587,20 +587,66 @@ CALC_MATCH_ASPECTS = [
 ]
 
 
-# собираем текст позиций из таблиц акта или УПД
+# денежная сумма в ячейке: число с копейками через запятую или точку
+def cell_has_money(cell):
+    return bool(re.search(r"\d[\d\s\u00a0]{2,}[.,]\d{2}\b", cell))
+
+
+# ищем в таблице акта строку с позицией услуги: длинное наименование
+# и денежная сумма в той же строке. Возвращаем bbox этой строки для рамки
+def find_item_row_box(block):
+    rows = block.get("rows", [])
+    row_boxes = block.get("row_boxes") or []
+    for row_index, row in enumerate(rows):
+        cells = [cell for cell in row if cell]
+        if len(cells) < 2:
+            continue
+        has_name = False
+        has_money = False
+        for cell in cells:
+            if len(cell) > 15 and re.search(r"[А-Яа-я]", cell):
+                has_name = True
+            if cell_has_money(cell):
+                has_money = True
+        if has_name and has_money:
+            if row_index < len(row_boxes):
+                return row_boxes[row_index]
+            return None
+    return None
+
+
+# собираем текст позиций из таблиц акта или УПД для сравнения с калькуляцией.
+# Источником для рамки берём таблицу, где реально перечислены услуги
+# (длинное наименование плюс сумма), а не первую таблицу-шапку документа
 def get_act_tables_text(blocks):
     parts = []
-    first_block = None
+    source_block = None
+    source_row_box = None
+
     for block in blocks:
         if block.get("doc_type") != "act" or block.get("kind") != "table":
             continue
-        if first_block is None:
-            first_block = block
+
         for row in block.get("rows", []):
             for cell in row:
                 if cell and len(cell) > 3:
                     parts.append(cell)
-    return "\n".join(parts), first_block
+
+        # таблица с позициями услуг — лучший источник для подсветки
+        if source_block is None or source_row_box is None:
+            item_box = find_item_row_box(block)
+            if item_box is not None:
+                source_block = block
+                source_row_box = item_box
+
+    # если таблицу позиций не нашли, берём первую таблицу как запасной вариант
+    if source_block is None:
+        for block in blocks:
+            if block.get("doc_type") == "act" and block.get("kind") == "table":
+                source_block = block
+                break
+
+    return "\n".join(parts), source_block, source_row_box
 
 
 # проверяем, что приложен именно УПД: только для него сверяем детализацию
@@ -656,7 +702,7 @@ def calc_match(entities, blocks):
         print("calc_match: приложен не УПД, пропускаем")
         return findings
 
-    act_text, act_block = get_act_tables_text(blocks)
+    act_text, act_block, act_row_box = get_act_tables_text(blocks)
     if act_block is None or len(act_text) < 40:
         print("calc_match: нет таблиц акта/УПД, пропускаем")
         return findings
@@ -679,6 +725,11 @@ def calc_match(entities, blocks):
         if result.get(aspect_key) is not False:
             continue
 
+        source = make_source(act_block)
+        # подсвечиваем строку с позицией услуги, а не всю таблицу-шапку
+        if act_row_box is not None:
+            source["bbox"] = act_row_box
+
         findings.append({
             "check": "calc_match",
             "category": "Покрытие",
@@ -690,7 +741,7 @@ def calc_match(entities, blocks):
             "severity": "medium",
             "confidence": 0.7,
             "manual_review": True,
-            "sources": [make_source(act_block)],
+            "sources": [source],
             "llm_reason": result.get("reason"),
         })
 
