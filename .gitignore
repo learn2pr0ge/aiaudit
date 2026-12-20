@@ -8,3 +8,4 @@ data/uploads/*
 .idea/
 samples/
 /pipeline/test_llm.py
+/temp
