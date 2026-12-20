@@ -6,8 +6,8 @@ import csv
 from io import StringIO
 import json
 from pathlib import Path
-from flask import Blueprint, request, render_template, flash, redirect, url_for, session, abort, jsonify, json, send_file, Response
-from src.storage import create_check_id, get_pdf_info, save_files, create_meta, load_meta, get_all_checks
+from flask import Blueprint, request, render_template, flash, redirect, url_for, abort, jsonify, send_file, Response
+from src.storage import create_check_id, save_files, create_meta, load_meta, get_all_checks
 from src.runner import start_pipeline, read_status
 from src.render_hl import draw_box
 
@@ -48,10 +48,20 @@ def load_findings(meta_dir):
             finding["id"] = number
 
         for source in finding.get("sources", []):
-            block = blocks_by_id.get(source.get("src"))
             source["hl"] = None
-            if block and block.get("bbox"):
-                bbox = block["bbox"]
+
+            # если у источника есть своя рамка (например конкретная строка
+            # таблицы), берём её. Иначе рамку всего блока по его id
+            bbox = source.get("bbox")
+            block = blocks_by_id.get(source.get("src"))
+            if not bbox and block:
+                bbox = block.get("bbox")
+
+            # для скана целой страницы рамка на весь лист бесполезна,
+            # лучше показать страницу без рамки
+            is_full_scan = block is not None and block.get("kind") == "scan_ocr"
+
+            if bbox and not is_full_scan:
                 source["hl"] = str(str(bbox[0]) + "," + str(bbox[1]) + "," + str(bbox[2]) + "," + str(bbox[3]))
 
     return findings
@@ -167,12 +177,19 @@ def report_page(check_id):
         period = entities.get("period") or {}
         if period.get("from") and period.get("to"):
             period_text = period["from"] + " - " + period["to"]
-    # проверка режима с llm и без
-
+    # фактический режим работы берём из mode.json, который пишет пайплайн.
+    # Это надёжнее, чем угадывать по наличию обоснований LLM в замечаниях:
+    # LLM могла отработать, но смысловых замечаний для комплекта не нашлось
     llm_mode = False
-    for finding in findings:
-        if finding.get("llm_reason"):
-            llm_mode = True
+    mode_path = meta_dir / "mode.json"
+    if mode_path.exists():
+        with open(mode_path, encoding="utf-8") as file:
+            mode_data = json.load(file)
+        llm_mode = bool(mode_data.get("with_llm"))
+    else:
+        for finding in findings:
+            if finding.get("llm_reason"):
+                llm_mode = True
 
     feedback = load_feedback(meta_dir)
     counts = {
@@ -327,9 +344,10 @@ def finding_page(check_id, finding_id):
     if findings is None:
         abort(404)
 
+    # id замечания может быть строкой или числом, finding_id из URL всегда строка
     current = None
     for finding in findings:
-        if finding["id"] == finding_id:
+        if str(finding["id"]) == str(finding_id):
             current = finding
 
     if current is None:

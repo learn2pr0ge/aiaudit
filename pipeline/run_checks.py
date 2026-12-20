@@ -3,7 +3,8 @@ import logging
 import sys
 
 from pathlib import Path
-from pipeline.checks import CHECKS
+from pipeline.checks import RULE_CHECKS, get_all_checks
+from pipeline.llm import llm_available
 
 
 logger = logging.getLogger(__name__)
@@ -18,10 +19,29 @@ def run_checks(folder):
     with open(folder / "blocks.json", encoding="utf-8") as file:
         blocks = json.load(file)
 
+    # Путь к комплекту нужен проверкам, которые читают страницы по картинке.
+    # Это служебное поле, в файл сущностей оно не сохраняется
+    entities["_check_dir"] = str(folder)
+
+    # Без LLM запускаем только правила: проверки через LLM не нужны
+    # и не тратим время на загрузку тяжёлой модели эмбеддингов
+    with_llm = llm_available()
+    if with_llm:
+        checks = get_all_checks()
+    else:
+        logger.info("run_checks: LLM недоступна, запускаем только правила")
+        checks = RULE_CHECKS
+
+    # Запоминаем фактический режим работы, чтобы интерфейс показывал его точно,
+    # а не угадывал по наличию обоснований от LLM в замечаниях
+    mode_path = folder / "mode.json"
+    with open(mode_path, "w", encoding="utf-8") as file:
+        json.dump({"with_llm": with_llm}, file, ensure_ascii=False)
+
     findings = []
 
     # Собираем результаты всех зарегистрированных проверок
-    for check in CHECKS:
+    for check in checks:
         check_findings = check(entities, blocks)
         findings.extend(check_findings)
 

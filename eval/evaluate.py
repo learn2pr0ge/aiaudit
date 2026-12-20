@@ -3,22 +3,22 @@ import json
 import argparse
 from pathlib import Path
 import re
-from unittest import result
 
-from pipeline.checks import CHECKS
+from pipeline.checks import RULE_CHECKS, LLM_CHECK_NAMES
 
 
-CHECK_NAMES = [
-    "arith_row",
-    "arith_total",
-    "sum_vs_primary",
-    "sum_cross_doc",
-    "period_primary",
-    "period_invoice",
-    "period_screens",
-    "ref_page",
-    "ref_requisites"
-]
+# Имена всех проверок берём из реестра правил и списка LLM-проверок,
+# не импортируя тяжёлый модуль эмбеддингов. Новые проверки сразу в метрике
+def get_check_names():
+    names = []
+    for check in RULE_CHECKS:
+        names.append(check.__name__)
+    for name in LLM_CHECK_NAMES:
+        names.append(name)
+    return names
+
+
+CHECK_NAMES = get_check_names()
 
 
 def load_json(path):
@@ -26,6 +26,10 @@ def load_json(path):
         return json.load(file)
 
 
+# Берём в знаменатель все размеченные заказчиком проблемы из комментариев,
+# кроме помеченных none: заказчик сам признал их неподдерживаемыми.
+# Проблемы, для которых проверка ещё не написана, остаются в знаменателе
+# и честно считаются пропусками, как их видит заказчик в комментариях
 def load_ground_truth():
     ground_truth = []
 
@@ -33,24 +37,20 @@ def load_ground_truth():
         reader = csv.DictReader(file)
 
         for row in reader:
-            if row["check"] in CHECK_NAMES:
+            if row["check"] != "none":
                 ground_truth.append(row)
 
     return ground_truth
 
 
+# Берём готовые замечания из findings.json, который создаёт полный пайплайн.
+# Так в метрику попадают и правила, и проверки через LLM.
 def collect_findings(folder):
-    entities = load_json(folder / "entities.json")
-    blocks = load_json(folder / "blocks.json")
+    findings_path = folder / "findings.json"
+    if findings_path.exists():
+        return load_json(findings_path)
 
-    findings = []
-
-    # Не запускаем проверки коллег и обращения к LLM
-    for check in CHECKS:
-        if check.__name__ in CHECK_NAMES:
-            findings.extend(check(entities, blocks))
-
-    return findings
+    return []
 
 def load_matching_rules():
     rules = {}
