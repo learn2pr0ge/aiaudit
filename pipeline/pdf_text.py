@@ -288,11 +288,35 @@ def extract_pdf_blocks(pdf_path, doc_type, check_dir, enable_tables=True):
 
 
 import json
+import os
+import shutil
 import subprocess
 import sys
 
 
+def get_python_executable():
+    # под uwsgi sys.executable указывает на бинарник uwsgi, а не на python,
+    # поэтому надёжно определяем настоящий интерпретатор python
+    if sys.executable and "python" in os.path.basename(sys.executable).lower():
+        return sys.executable
+
+    prefix_python = os.path.join(sys.prefix, "bin", "python3")
+    if os.path.exists(prefix_python):
+        return prefix_python
+
+    found = shutil.which("python3") or shutil.which("python")
+    if found:
+        return found
+
+    return None
+
+
 def _find_tables_in_subprocess(pdf_path, page_idx, timeout_sec=15):
+    python_executable = get_python_executable()
+    if python_executable is None:
+        print("pdf_text: не найден интерпретатор python для разбора таблиц")
+        return None
+
     code = (
         "import json, sys, pymupdf; "
         "doc = pymupdf.open(sys.argv[1]); "
@@ -306,7 +330,7 @@ def _find_tables_in_subprocess(pdf_path, page_idx, timeout_sec=15):
     )
     try:
         proc = subprocess.run(
-            [sys.executable, "-B", "-c", code, str(pdf_path), str(page_idx)],
+            [python_executable, "-B", "-c", code, str(pdf_path), str(page_idx)],
             capture_output=True,
             text=True,
             timeout=timeout_sec,
